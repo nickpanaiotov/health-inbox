@@ -242,14 +242,21 @@ Checked against the current developer docs and upstream source (December 2026):
   options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, and the
   ingress source address.
 
+Confirmed on the real system:
+
+- **Supervisor.** It accepted the manifest and rendered the options form,
+  updated the app through this repository, and serves the pages behind
+  ingress.
+- **Detection.** The real cuff is read as a blood pressure monitor and the
+  real scale as a scale.
+
 Still to do on the real system:
 
-- **Supervisor check.** Version 0.1.0 was installed on a real Supervisor,
-  which accepted the manifest and rendered the options form. Still to
-  confirm there: the sidebar panel and the pages behind ingress.
-- **Real entities.** Confirm on the Devices page that the real cuff and
-  scale are detected and that every metric is mapped. The registry fixture
-  was written from the integrations' source, not captured from the devices.
+- **Real entities.** Confirm on each device's Sensors page that every
+  metric is mapped. The registry fixture was written from the integrations'
+  source, not captured from the devices.
+- **Real readings.** A cuff reading and a weighing arriving in the table.
+- **Recorder.** The exclusion list and the purge against the real history.
 - **Real event order.** With `log_level: debug` the app logs each watched
   state change (entity only, never the value), which shows the order and
   timing of a real reading.

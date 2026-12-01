@@ -24,7 +24,7 @@ Facts about these sources that matter for ingestion:
 
 - **Omron cuff.** The cuff is read by polling (5-minute scheduled poll plus a "fast read" HA automation triggered when the cuff starts advertising; that automation stays in HA and is not this app's concern). Each successful read updates a group of sensors together: systolic, diastolic, pulse, a measurement timestamp (`…_measured_at`, the cuff's own clock, kept in sync by hass-omron), measurement type (a `measurement_type` attribute on every measurement sensor, `single` or `truread_average`), and flag binary sensors (irregular pulse, body movement, cuff fit; some models add improper position and low battery). The cuff-fit sensor is `on` when the cuff was too loose. hass-omron also exposes derived sensors (pulse pressure, estimated MAP, shock index, rate pressure product, BP category) and diagnostics (signal strength, duration, last failure, failure count, last readout, connection, data pending, time sync required, pairing mode). **Ignore derived and diagnostic entities.** If hass-omron "users" are set up for the cuff, each user is a sub-device with its own copies of the sensors; the cuff's own device, whose sensors show every measurement, is the one to watch. The Devices page marks a user's sub-device as "part of" the cuff. Each poll delivers only the newest record, so two measurements taken back to back can lose the first one; this is a known limit, not something the app can fix.
 - **Xiaomi scale.** No device timestamp. A weighing produces a non-stabilized mass (ignore), a stabilized mass, and, only if the person stays on the scale until the display turns off, an impedance value a few seconds later. The scale does not know who is standing on it.
-- **Entity names.** Only `sensor.hem_7600t_e_21e8_measured_at` is confirmed. The app hard-codes no entity ID: it resolves the entities of each watched device from the HA device and entity registries (see [Ingestion](#ingestion)). The keys it matches on were taken from the source of hass-omron and of the core Xiaomi BLE integration. **Verify** on the app's Devices page that the real cuff and scale are detected and that every metric is mapped.
+- **Entity names.** Only `sensor.hem_7600t_e_21e8_measured_at` is confirmed. The app hard-codes no entity ID: it resolves the entities of each watched device from the HA device and entity registries (see [Ingestion](#ingestion)). The keys it matches on were taken from the source of hass-omron and of the core Xiaomi BLE integration. On the real system (version 0.3.0) the Devices page detects the real cuff as a blood pressure monitor and the real scale as a scale. **Verify** on each device's Sensors page that every metric is mapped.
 
 ## Packaging
 
@@ -45,7 +45,7 @@ What the developer docs and the Supervisor source say, as used here:
 - **Ingress.** It adds an `X-Ingress-Path` header, which the app does not need because every link is relative.
 - **Repository format.** The Git repository must use the SHA-1 object format. The Supervisor fetches repositories with GitPython, which can clone a SHA-256 repository but fails to update one, so an installed app never sees a new version. The first repository was SHA-256 and was replaced for this reason; GitHub cannot convert one in place. Pull requests 1 to 4, which the merge commits name, are in the old repository, `health-inbox-old`.
 
-The image has been built and run against a simulated Supervisor (options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, the ingress source address). Version 0.1.0 has also been installed on a real Supervisor, which accepted the manifest and rendered the options form. **Verify** there: the sidebar panel and the pages behind ingress (see the Supervisor check in [Development](#development)).
+The image has been built and run against a simulated Supervisor (options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, the ingress source address). The app has also run on a real Supervisor: it accepted the manifest and rendered the options form (0.1.0), updated through the repository, and served the Devices page behind ingress (0.3.0).
 
 Repository layout:
 
@@ -273,7 +273,7 @@ Development happens on the owner's machine (Apple Silicon Mac). The code must no
 - **Real HA.** `make run-real` reads `HA_URL` and `HA_TOKEN` from `.env` and writes to `.local/health.db`. Devices are chosen on the Devices page.
 - **Secrets.** The long-lived token is full access to the owner's Home Assistant. Keep it in `.env`, which is listed in `.gitignore`. Never commit it, log it, print it in errors, or include it in fixtures. A coding agent must not ask for the token or read `.env`. It works against the fake server, and the owner runs anything that needs the real HA.
 - **Real data.** A dev database filled from the real HA holds real health readings. It lives in `.local/`, never in fixtures or test data. Fixtures use invented values. The "Purge HA history" action acts on the real recorder, so it shows which HA instance it is about to act on, from the configured URL, before running.
-- **Supervisor check.** Before milestone 1 is considered done, install the app once in Home Assistant's app devcontainer, or from the local `/local_apps` folder on the real HA. That run verifies the `config.yaml` options schema, ingress and the container build. Partly done: version 0.1.0 was installed on the real HA, which accepted the manifest and showed the options form. The sidebar panel and the pages behind ingress are not confirmed yet.
+- **Supervisor check.** Before milestone 1 is considered done, install the app once in Home Assistant's app devcontainer, or from the local `/local_apps` folder on the real HA. That run verifies the `config.yaml` options schema, ingress and the container build. Done on the real HA: the manifest and options form (0.1.0), updates through the repository, and the pages behind ingress (0.3.0).
 
 ## Testing
 
@@ -304,11 +304,11 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 9. **Sensors by hand:** a Sensors page per device with a menu per sensor, replacing the last free-text option.
 10. **Temperature removed:** the kind, its grouping rule and its fixtures. Stored temperature measurements are kept.
 
-Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is not done yet:** everything so far ran against the fake HA. Still open, all on the real system:
+Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is not confirmed yet.** On the real system the app is installed, its pages work behind ingress, and the real cuff and scale are detected and watched. Still open there:
 
-- The rest of the Supervisor check: the sidebar panel and the pages behind ingress (see [Development](#development)).
-- The real cuff and scale detected on the Devices page, with every metric mapped.
-- A real cuff reading arriving complete within the 2 s settle window.
+- Every metric of the real cuff and scale mapped on their Sensors pages.
+- A real cuff reading arriving complete within the 2 s settle window, and a real weighing, both showing up in the table.
+- The recorder exclusion and "Purge HA history" against the real recorder.
 - hass-omron's behaviour after an HA restart with its entities excluded from the recorder.
 
 ## Later (not part of this build)
