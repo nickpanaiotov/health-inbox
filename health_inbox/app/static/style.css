@@ -141,7 +141,8 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .device-head h3 { margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
 td.action { text-align: right; white-space: nowrap; }
-td.action form { justify-content: flex-end; }
+td.action form { justify-content: flex-end; display: inline-flex; margin-left: 12px; vertical-align: middle; }
+.actions { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
 details > summary { cursor: pointer; margin: 12px 0 8px; }
 .entities { columns: 2 320px; }
 .pager { display: flex; gap: 16px; align-items: center; margin-top: 8px; }

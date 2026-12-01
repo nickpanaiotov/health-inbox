@@ -1,12 +1,7 @@
 configuration:
-  entity_overrides:
-    name: Entity overrides
-    description: >-
-      Leave empty unless the app's Devices page shows a device as unsupported,
-      or with a wrong or missing entity. Each entry forces an entity_id to a
-      metric, for example systolic, weight or temperature. Use the metric
-      "ignore" to drop an entity. Add device_id when the entity does not
-      belong to the device it should count for.
   log_level:
     name: Log level
-    description: How much the app writes to its log. Measurement values are never logged.
+    description: >-
+      How much the app writes to its log. Measurement values are never logged.
+      This is the only setting here. To choose the devices to collect from,
+      open Health in the sidebar and go to Devices.

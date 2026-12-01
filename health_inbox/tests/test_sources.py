@@ -181,7 +181,7 @@ class MappingTests(RegistryCase):
         twin = dict(self._of(THERMO_DEVICE)[0], entity_id="sensor.thermometer_probe_temperature")
         mapping = sources.resolve_mapping("temperature", self._of(THERMO_DEVICE) + [twin], self.states)
         self.assertFalse(mapping.usable)
-        self.assertIn("choose one with entity_overrides", mapping.problems[0])
+        self.assertIn("choose one on the device's Sensors page", mapping.problems[0])
 
 
 class DetectionTests(RegistryCase):

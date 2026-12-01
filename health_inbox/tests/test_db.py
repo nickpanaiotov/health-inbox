@@ -42,9 +42,9 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db.MIGRATIONS))
-        self.assertEqual(len(db.MIGRATIONS), 2)
+        self.assertEqual(len(db.MIGRATIONS), 3)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        self.assertLessEqual({"person", "device", "measurement", "value", "ingest_cursor"}, tables)
+        self.assertLessEqual({"person", "device", "measurement", "value", "ingest_cursor", "entity_override"}, tables)
         self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
 
     def test_running_again_changes_nothing(self):
@@ -70,7 +70,7 @@ class MigrationTests(unittest.TestCase):
             "VALUES (1, 'blood_pressure', 'a', 'b', 'c')"
         )
         conn.commit()
-        self.assertEqual(db.migrate(conn), 2)
+        self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         devices = {row["ha_device_id"]: row for row in db.list_devices(conn)}
         self.assertEqual(
             [devices[f"dev{i}"]["kind"] for i in range(3)],
@@ -152,6 +152,20 @@ class DedupeTests(DbTestCase):
         self.assertEqual(db.list_devices(self.conn), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ingest_cursor").fetchone()[0], 0)
         self.assertFalse(db.unwatch_device(self.conn, "never-seen"))
+
+    def test_entity_choices_are_kept_per_device(self):
+        self.assertEqual(db.overrides_by_device(self.conn), {})
+        db.set_overrides(self.conn, "dev1", {"sensor.a": "weight", "sensor.b": "ignore"})
+        db.set_overrides(self.conn, "dev2", {"sensor.c": "temperature"})
+        self.assertEqual(
+            db.overrides_by_device(self.conn),
+            {"dev1": {"sensor.a": "weight", "sensor.b": "ignore"}, "dev2": {"sensor.c": "temperature"}},
+        )
+        # Saving a device replaces its choices; the other device is untouched.
+        db.set_overrides(self.conn, "dev1", {"sensor.b": "impedance"})
+        self.assertEqual(db.overrides_by_device(self.conn)["dev1"], {"sensor.b": "impedance"})
+        db.set_overrides(self.conn, "dev1", {})
+        self.assertEqual(db.overrides_by_device(self.conn), {"dev2": {"sensor.c": "temperature"}})
 
     def test_update_device_keeps_the_kind_when_none_is_given(self):
         db.update_device(self.conn, self.device, name="Cuff 2", config={"problems": ["gone"]})

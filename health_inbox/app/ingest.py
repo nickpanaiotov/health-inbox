@@ -47,6 +47,10 @@ class Status:
             # as of `candidates_at`. None until the first connection.
             "candidates": None,
             "candidates_at": None,
+            # Counts the lists published so far. The time above has a
+            # resolution of one second, which is too coarse to tell two
+            # lists apart.
+            "candidates_seq": 0,
         }
         self._resync_hook: Callable[[], None] | None = None
 
@@ -64,6 +68,13 @@ class Status:
     def time_zone(self) -> str | None:
         with self._lock:
             return self._data["time_zone"]
+
+    def publish_candidates(self, candidates: list[dict], at: str | None = None) -> None:
+        """Replace the device list with a fresh one."""
+        with self._lock:
+            self._data["candidates"] = candidates
+            self._data["candidates_at"] = at or db.utcnow()
+            self._data["candidates_seq"] += 1
 
     def candidate(self, ha_device_id: str) -> dict | None:
         """The registry device with this ID as last seen, if any."""
@@ -112,6 +123,42 @@ class _Plan:
 
 def _device_name(entry: dict) -> str:
     return entry.get("name_by_user") or entry.get("name") or entry.get("id") or "Unnamed device"
+
+
+def _entity_rows(
+    members: dict[str, dict], states: dict[str, dict], detection: sources.Detection, chosen: dict[str, str]
+) -> list[dict]:
+    """The sensors of one device as the Entities page shows them.
+
+    Each row says what the entity is, what it reads right now (to tell
+    similar entities apart), what was chosen for it by hand, and what the
+    current mapping uses it for.
+    """
+    used = {}
+    ignored = {}
+    if detection.mapping is not None:
+        used = {entity_id: metric for metric, entity_id in detection.mapping.metrics.items()}
+        ignored = detection.mapping.ignored
+    rows = []
+    for entity_id, entity in sorted(members.items()):
+        if entity_id.partition(".")[0] not in ("sensor", "binary_sensor") or entity.get("disabled_by"):
+            continue
+        state = states.get(entity_id) or {}
+        attributes = state.get("attributes") or {}
+        reading = ""
+        if sources.is_valid(state):
+            reading = f"{state['state']} {attributes.get('unit_of_measurement') or ''}".strip()
+        rows.append(
+            {
+                "entity_id": entity_id,
+                "name": attributes.get("friendly_name") or entity.get("name") or entity.get("original_name") or "",
+                "reading": reading,
+                "chosen": chosen.get(entity_id, ""),
+                "used": used.get(entity_id, ""),
+                "note": ignored.get(entity_id, ""),
+            }
+        )
+    return rows
 
 
 class Ingestor:
@@ -194,9 +241,8 @@ class Ingestor:
                 since=db.utcnow(),
                 last_error=None,
                 device_notes=plan.notes,
-                candidates=plan.candidates,
-                candidates_at=db.utcnow(),
             )
+            self._status.publish_candidates(plan.candidates)
             now = self._clock()
             for watched in plan.watched:
                 self._store(watched, watched.grouper.catch_up(states, now))
@@ -214,26 +260,11 @@ class Ingestor:
             if entity.get("device_id") in members:
                 members[entity["device_id"]][entity["entity_id"]] = entity
 
-        # An override belongs to the device it names, else to its entity's device.
-        overrides: dict[str, dict[str, str]] = {}
-        for override in self._config.overrides:
-            target = override.ha_device_id or (entity_by_id.get(override.entity_id) or {}).get("device_id")
-            if target not in registry:
-                if override.metric != "ignore":
-                    _LOG.warning(
-                        "entity_overrides: %s does not belong to a device; add device_id",
-                        override.entity_id,
-                    )
-                continue
-            overrides.setdefault(target, {})[override.entity_id] = override.metric
-            members[target].setdefault(
-                override.entity_id,
-                entity_by_id.get(override.entity_id) or {"entity_id": override.entity_id},
-            )
-
+        overrides = db.overrides_by_device(self._conn)
         detections: dict[str, sources.Detection] = {}
         for device_id, entry in registry.items():
-            detection = sources.detect(list(members[device_id].values()), states, overrides.get(device_id))
+            chosen = overrides.get(device_id, {})
+            detection = sources.detect(list(members[device_id].values()), states, chosen)
             detections[device_id] = detection
             parent = registry.get(entry.get("via_device_id") or "")
             plan.candidates.append(
@@ -246,6 +277,7 @@ class Ingestor:
                     "kind": detection.kind,
                     "reason": detection.reason,
                     "config": detection.mapping.as_config() if detection.mapping else None,
+                    "entities": _entity_rows(members[device_id], states, detection, chosen),
                 }
             )
 
