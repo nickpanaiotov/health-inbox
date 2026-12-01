@@ -15,13 +15,11 @@ from .sources import iso_utc, parse_timestamp
 KIND_LABELS = {
     "blood_pressure": "Blood pressure",
     "body_composition": "Body composition",
-    "temperature": "Temperature",
 }
 # The same kinds, named as devices.
 DEVICE_KIND_LABELS = {
     "blood_pressure": "Blood pressure monitor",
     "body_composition": "Scale",
-    "temperature": "Temperature sensor",
 }
 METRIC_LABELS = {
     "measured_at": "Measured at",
@@ -36,7 +34,6 @@ METRIC_LABELS = {
     "low_battery": "Low battery",
     "weight": "Weight",
     "impedance": "Impedance",
-    "temperature": "Temperature",
 }
 MEASUREMENT_TYPE_LABELS = {"single": "Single", "truread_average": "TruRead average"}
 UNIT_LABELS = {"ohm": "Ω"}
@@ -77,7 +74,7 @@ def number(value: float | None, *, min_decimals: int = 0, max_decimals: int = 2)
     return text
 
 
-_DECIMALS = {"weight": 1, "temperature": 1}
+_DECIMALS = {"weight": 1}
 
 
 def value_text(value: MetricValue) -> str:
@@ -120,10 +117,8 @@ def summary(measurement: Measurement) -> str:
             parts.append(value_text(values["weight"]))
         if "impedance" in values:
             parts.append(f"impedance {value_text(values['impedance'])}")
-    elif measurement.kind == "temperature":
-        if "temperature" in values:
-            parts.append(value_text(values["temperature"]))
     if not parts:
+        # A kind the app does not know (any more): list what was stored.
         parts = [f"{metric_label(m).lower()} {value_text(values[m])}" for m in sort_metrics(values)]
     return " · ".join(parts)
 

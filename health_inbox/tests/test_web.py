@@ -33,7 +33,7 @@ DEVICE_CONFIG = {
 }
 
 
-UNSUPPORTED_REASON = "no blood pressure, weight or temperature sensor found"
+UNSUPPORTED_REASON = "no blood pressure or weight sensor found"
 
 
 def sensor(entity_id, name="", reading="", used="", note="", chosen=""):
@@ -58,8 +58,8 @@ def candidate(device_id, name, kind=None, *, maker="", model="", via="", config=
 CANDIDATES = [
     candidate("dev-cuff", "Cuff", "blood_pressure", maker="Omron", model="HEM-7600T-E", config=DEVICE_CONFIG),
     candidate("dev-user", "Ana", "blood_pressure", maker="Omron", model="HEM-7600T-E", via="Cuff"),
-    candidate("dev-thermo", "Thermometer", "temperature", maker="Acme", model="T1",
-              config={"metrics": {"temperature": "sensor.thermo_temperature"}}),
+    candidate("dev-kitchen", "Kitchen scale", "body_composition", maker="Acme", model="K1",
+              config={"metrics": {"weight": "sensor.kitchen_weight"}}),
     candidate(
         "dev-plug",
         "Kitchen plug <b>",
@@ -417,11 +417,11 @@ class DevicesPageTests(WebTestCase):
         html = self.text(self.get("devices"))
         found = html[html.index("<h2>Devices in Home Assistant</h2>") :]
         supported, unsupported = found.split("<details", 1)
-        # Supported devices first: blood pressure before temperature, then by name.
+        # Supported devices first: blood pressure before scales, then by name.
         self.assertLess(supported.index("Ana"), supported.index("Cuff"))
-        self.assertLess(supported.index("Cuff"), supported.index("Thermometer"))
+        self.assertLess(supported.index("Cuff"), supported.index("Kitchen scale"))
         self.assertIn("Omron HEM-7600T-E · part of Cuff", supported)
-        self.assertIn("Temperature sensor", supported)
+        self.assertIn("<td>Scale</td>", supported)
         # One that is watched already says so instead of offering a button.
         self.assertEqual(supported.count('value="watch">Watch</button>'), 2)
         self.assertIn('<span class="state ok">Watched</span>', supported)
@@ -443,7 +443,7 @@ class DevicesPageTests(WebTestCase):
         self.assertIn('name="q" value="PLUG"', html)
         html = self.text(self.get("devices?q=acme"))  # the maker is searched too
         found = html[html.index("<h2>Devices in Home Assistant</h2>") :]
-        self.assertIn("Thermometer", found.split("<details", 1)[0])
+        self.assertIn("Kitchen scale", found.split("<details", 1)[0])
         self.assertNotIn("Ana", found)
 
     def test_before_the_first_connection(self):
@@ -460,15 +460,15 @@ class DevicesPageTests(WebTestCase):
         self.assertEqual(html.count('value="watch">Watch</button>'), 3)
 
     def test_watch_a_supported_device(self):
-        response = self.post("devices", {"action": "watch", "id": "dev-thermo", "q": "therm"})
-        self.assertTrue(dict(response.headers)["Location"].startswith("devices?q=therm&msg="))
+        response = self.post("devices", {"action": "watch", "id": "dev-kitchen", "q": "kitch"})
+        self.assertTrue(dict(response.headers)["Location"].startswith("devices?q=kitch&msg="))
         page = self.follow(response)
-        self.assertIn("Now watching Thermometer.", self.text(page))
-        row = self.devices()["dev-thermo"]
-        self.assertEqual((row["name"], row["kind"], row["watched"]), ("Thermometer", "temperature", 1))
-        self.assertEqual(json.loads(row["config"])["metrics"], {"temperature": "sensor.thermo_temperature"})
+        self.assertIn("Now watching Kitchen scale.", self.text(page))
+        row = self.devices()["dev-kitchen"]
+        self.assertEqual((row["name"], row["kind"], row["watched"]), ("Kitchen scale", "body_composition", 1))
+        self.assertEqual(json.loads(row["config"])["metrics"], {"weight": "sensor.kitchen_weight"})
         self.assertEqual(len(self.resyncs), 1)  # ingestion is told to pick it up
-        self.assertIn("sensor.thermo_temperature", self.text(self.get("devices")))
+        self.assertIn("sensor.kitchen_weight", self.text(self.get("devices")))
 
     def test_an_unsupported_device_is_refused_and_named_as_such(self):
         page = self.follow(self.post("devices", {"action": "watch", "id": "dev-plug"}))
@@ -537,6 +537,7 @@ class SensorsPageTests(WebTestCase):
             self.assertIn(expected, html)
         self.assertEqual(html.count("<select"), 3)
         self.assertNotIn("<i>", html)
+        self.assertNotIn("emperature", html)  # not a kind any more, so not on the menu
         # A sensor without a friendly name is shown by its entity ID alone.
         self.assertIn("<td><code>sensor.plug_ohms</code></td>", html)
         self.assertIn("Plug load &lt;i&gt;<br><code>sensor.plug_load</code>", html)
@@ -610,7 +611,7 @@ class SensorsPageTests(WebTestCase):
     def test_device_lists_link_to_the_sensors_page(self):
         html = self.text(self.get("devices"))
         self.assertIn('href="device?id=dev-plug">Sensors</a>', html)
-        self.assertIn('href="device?id=dev-thermo">Sensors</a>', html)
+        self.assertIn('href="device?id=dev-kitchen">Sensors</a>', html)
         self.assertIn('href="device?id=dev-cuff">Sensors</a>', html)
 
 

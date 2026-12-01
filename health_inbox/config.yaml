@@ -1,5 +1,5 @@
 name: Health Inbox
-version: "0.3.0"
+version: "0.4.0"
 slug: health_inbox
 description: >-
   Takes health measurements out of Home Assistant, keeps them in its own

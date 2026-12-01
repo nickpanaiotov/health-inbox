@@ -63,8 +63,12 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(present.summary(measurement("body_composition", weight=(72.0, None, "kg"))), "72.0 kg")
         self.assertEqual(present.summary(measurement("body_composition", weight=(70.25, None, "kg"))), "70.25 kg")
 
-    def test_temperature(self):
-        self.assertEqual(present.summary(measurement("temperature", temperature=(36.8, None, "°C"))), "36.8 °C")
+    def test_temperature_stored_by_an_earlier_version_is_still_readable(self):
+        """Temperature is no longer collected, but nothing stored is hidden."""
+        m = measurement("temperature", temperature=(36.8, None, "°C"))
+        self.assertEqual(present.summary(m), "temperature 36.8 °C")
+        self.assertEqual(present.kind_label("temperature"), "Temperature")
+        self.assertEqual(present.derived(m), [])
 
     def test_unknown_kind_lists_its_values(self):
         self.assertEqual(present.summary(measurement("glucose", glucose=(5.4, None, "mmol/L"))), "glucose 5.4 mmol/L")

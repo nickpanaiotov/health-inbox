@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Temperature is no longer collected. The app is for the Bluetooth cuff and
+  scale; a thermometer with its own app is left to that app. Temperature
+  sensors are now listed as unsupported, which also keeps room sensors and
+  thermostats out of the list of devices to watch.
+- Temperature measurements collected by earlier versions are kept and stay
+  visible. A temperature device that was being watched is shown as no longer
+  supported and can be removed with "Stop watching".
+
 ## 0.3.0
 
 - Every device has a **Sensors** page. It lists the device's sensors with

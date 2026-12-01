@@ -140,8 +140,13 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .device-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .device-head h3 { margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
-td.action { text-align: right; white-space: nowrap; }
-td.action form { justify-content: flex-end; display: inline-flex; margin-left: 12px; vertical-align: middle; }
+/* The link and the button (or "Watched") each get a column of their own, so
+   they line up from row to row whichever of the two a row has. */
+td.action { text-align: right; white-space: nowrap; width: 1%; }
+td.action form { display: inline-flex; margin: 0; }
+/* "Watched" sits centred over where the button would be. */
+td.action:last-child { text-align: center; }
+table.candidates td { height: 51px; }
 .actions { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
 details > summary { cursor: pointer; margin: 12px 0 8px; }
 .entities { columns: 2 320px; }

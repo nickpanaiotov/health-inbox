@@ -156,23 +156,23 @@ class DedupeTests(DbTestCase):
     def test_entity_choices_are_kept_per_device(self):
         self.assertEqual(db.overrides_by_device(self.conn), {})
         db.set_overrides(self.conn, "dev1", {"sensor.a": "weight", "sensor.b": "ignore"})
-        db.set_overrides(self.conn, "dev2", {"sensor.c": "temperature"})
+        db.set_overrides(self.conn, "dev2", {"sensor.c": "systolic"})
         self.assertEqual(
             db.overrides_by_device(self.conn),
-            {"dev1": {"sensor.a": "weight", "sensor.b": "ignore"}, "dev2": {"sensor.c": "temperature"}},
+            {"dev1": {"sensor.a": "weight", "sensor.b": "ignore"}, "dev2": {"sensor.c": "systolic"}},
         )
         # Saving a device replaces its choices; the other device is untouched.
         db.set_overrides(self.conn, "dev1", {"sensor.b": "impedance"})
         self.assertEqual(db.overrides_by_device(self.conn)["dev1"], {"sensor.b": "impedance"})
         db.set_overrides(self.conn, "dev1", {})
-        self.assertEqual(db.overrides_by_device(self.conn), {"dev2": {"sensor.c": "temperature"}})
+        self.assertEqual(db.overrides_by_device(self.conn), {"dev2": {"sensor.c": "systolic"}})
 
     def test_update_device_keeps_the_kind_when_none_is_given(self):
         db.update_device(self.conn, self.device, name="Cuff 2", config={"problems": ["gone"]})
         row = db.list_devices(self.conn)[0]
         self.assertEqual((row["name"], row["kind"], row["config"]), ("Cuff 2", "blood_pressure", '{"problems": ["gone"]}'))
-        db.update_device(self.conn, self.device, name="Cuff 2", config={}, kind="temperature")
-        self.assertEqual(db.list_devices(self.conn)[0]["kind"], "temperature")
+        db.update_device(self.conn, self.device, name="Cuff 2", config={}, kind="body_composition")
+        self.assertEqual(db.list_devices(self.conn)[0]["kind"], "body_composition")
 
     def test_deleting_a_measurement_removes_its_values(self):
         measurement_id = self.add()

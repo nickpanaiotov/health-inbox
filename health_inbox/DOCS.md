@@ -13,8 +13,7 @@ Start the app, open **Health** in the sidebar and go to **Devices**. The page
 lists every device Home Assistant knows, and the app works out what each one
 is from its sensors:
 
-- A **blood pressure monitor**, a **scale** or a **temperature sensor** gets a
-  **Watch** button. Press it for each device the app should collect from.
+- A **blood pressure monitor** or a **scale** gets a **Watch** button. Press it for each device the app should collect from.
   Collection starts at once; nothing needs a restart.
 - Anything else is listed as **Unsupported**, under "devices the app does not
   support", with the reason.
@@ -22,14 +21,9 @@ is from its sensors:
 Use the filter box to find a device by name, maker or model. Press
 **Refresh list** after pairing a new device in Home Assistant.
 
-Two things to watch for:
-
-- **Temperature sensors.** Room sensors and thermostats report temperature
-  too, and the app cannot tell them from a body thermometer. Watch only the
-  one that measures people.
-- **hass-omron "users".** If you set up users for an Omron cuff, each user is
-  listed as its own device, marked "part of" the cuff. Watch the cuff itself,
-  which sees every measurement.
+One thing to watch for: hass-omron "users". If you set up users for an Omron
+cuff, each user is listed as its own device, marked "part of" the cuff.
+Watch the cuff itself, which sees every measurement.
 
 **Stop watching** removes a device from collection at any time. Its
 measurements are kept.
@@ -47,13 +41,18 @@ The app does not know brands. It looks at what a device reports:
 |---|---|---|
 | Blood pressure monitor | A timestamp entity that changes with every reading (`measured_at`), plus `systolic` and `diastolic`. Pulse and the flags are optional. | One reading each time the timestamp changes. |
 | Scale | A `weight` sensor. | One reading each time the weight changes, with an `impedance` value if one follows within 15 seconds. |
-| Temperature sensor | Exactly one `temperature` sensor. | One reading each time the value changes. |
 
-The types are tried in that order, so a monitor that also reports a
-temperature is still a monitor. Entities are matched by the keys of
-hass-omron and Xiaomi BLE, by the usual endings of entity IDs (`_systolic`,
-`_weight`, …), and by the `weight` and `temperature` device classes, so
-another brand often works without any setup.
+The types are tried in that order, so a monitor that also reports a weight
+is still a monitor. Entities are matched by the keys of hass-omron and
+Xiaomi BLE, by the usual endings of entity IDs (`_systolic`, `_weight`, …),
+and by the `weight` device class, so another brand often works without any
+setup.
+
+Temperature is not collected. Version 0.3 and earlier could watch a
+temperature sensor; that was removed, because the app is for the
+household's Bluetooth devices and the thermometer is served well enough by
+its own app. Temperature readings collected before the update stay in the
+database and in the table.
 
 ### 4. Setting sensors by hand (only if needed)
 
@@ -63,8 +62,8 @@ it for, and a menu.
 
 Leave the menus on **Automatic** unless something is wrong:
 
-- A device is listed as **Unsupported** although it measures blood pressure,
-  weight or temperature. Pick what each of its sensors is, for example
+- A device is listed as **Unsupported** although it measures blood pressure
+  or weight. Pick what each of its sensors is, for example
   "Weight", and save. The page then says what the device is read as.
 - A watched device uses the wrong sensor, or two sensors compete for the
   same thing. Set the wrong one to **Do not use**.
@@ -160,12 +159,10 @@ consistent, then catches up when it starts again.
   the cuff and integration, not something the app can fix.
 - **Identical values in a row.** Home Assistant reports a state *change*
   only when the value differs. If two weighings in a row show exactly the
-  same stabilized weight, or two temperature readings are identical, the
-  second produces no event and is not recorded. An impedance equal to the
+  same stabilized weight, the second produces no event and is not recorded. An impedance equal to the
   previous one is also missed, so that weighing is stored without it.
 - **While the app is stopped** only the latest reading per device is
   recovered at the next start. Older ones taken in between are lost. A scale
-  or temperature reading equal to the last one the app saw is treated as
-  already known.
+  reading equal to the last one the app saw is treated as already known.
 - **The scale has no clock.** A weighing's time is the moment Home Assistant
   received the stabilized weight.

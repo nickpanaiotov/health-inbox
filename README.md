@@ -6,7 +6,10 @@ assign each measurement to a household member through a web UI.
 
 - Blood pressure from an Omron cuff through [hass-omron](https://github.com/eigger/hass-omron)
 - Weight and impedance from a Xiaomi Mi Body Composition Scale (core Xiaomi BLE integration)
-- Temperature from a single-value temperature sensor
+
+The app exists to bring the household's Bluetooth devices together in one
+place. A device that is served well enough by its own app, such as a
+Withings thermometer, is left to that app.
 
 The app is the system of record. Home Assistant is only the ingestion path.
 
@@ -83,8 +86,8 @@ make test
 ### Daily work: the fake Home Assistant
 
 The fake speaks the parts of the Home Assistant WebSocket and REST APIs the
-app uses, and replays scenarios for the cuff, the scale and a thermometer
-with fresh timestamps and invented values. In one terminal:
+app uses, and replays scenarios for the cuff and the scale with fresh
+timestamps and invented values. In one terminal:
 
 ```bash
 make fake-ha
@@ -97,8 +100,9 @@ make run
 ```
 
 The UI is at <http://localhost:8099>. Open **Devices** and press **Watch** on
-the fake cuff, scale and thermometer; their readings then arrive as the fake
-replays its scenarios. The database is `.local/fake.db`.
+the fake cuff and scale; their readings then arrive as the fake replays its
+scenarios. The fake also has a thermometer and a plug, which are listed as
+unsupported. The database is `.local/fake.db`.
 
 ### Against the real Home Assistant
 
@@ -137,8 +141,8 @@ make image
 
 ## Adding devices and new kinds of source
 
-A kind names what is measured (`blood_pressure`, `body_composition`,
-`temperature`), not a brand. The same word is the kind of a device and of
+A kind names what is measured (`blood_pressure`, `body_composition`), not a
+brand. The same word is the kind of a device and of
 the measurements it produces. Nobody types a kind: the app detects it from a
 device's entities.
 
@@ -147,8 +151,8 @@ app's Devices page with a Watch button.
 
 **A device from another integration that measures the same thing** (another
 brand of scale, say) is usually detected as well, because entities are also
-matched by the `weight` and `temperature` device classes and by the usual
-endings of entity IDs. If it is listed as unsupported, its Sensors page in
+matched by the `weight` device class and by the usual endings of entity
+IDs. If it is listed as unsupported, its Sensors page in
 the app lets the user say what each sensor is, from menus. The table in
 [`DOCS.md`](health_inbox/DOCS.md) says what each kind expects of a device.
 To support an integration's own keys out of the box, add them to that
@@ -178,8 +182,8 @@ All paths are inside `health_inbox/`.
    mapped entity and returns the readings that are complete. `catch_up`
    receives the current states after the app connects. A rule that has to
    wait, for a second entity or for values to settle, also implements
-   `flush` and `next_deadline`. `TemperatureGrouper` is the smallest
-   example.
+   `flush` and `next_deadline`. `ScaleGrouper` is the shorter of the two
+   examples.
 4. **Choose the dedupe key** in that grouper. Use the device's own
    timestamp as `source_key` if it has one. Otherwise use the triggering
    entity's `last_changed`, set `primary_num` to the main value, and mark a
@@ -238,14 +242,21 @@ Checked against the current developer docs and upstream source (December 2026):
   options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, and the
   ingress source address.
 
+Confirmed on the real system:
+
+- **Supervisor.** It accepted the manifest and rendered the options form,
+  updated the app through this repository, and serves the pages behind
+  ingress.
+- **Detection.** The real cuff is read as a blood pressure monitor and the
+  real scale as a scale.
+
 Still to do on the real system:
 
-- **Supervisor check.** Version 0.1.0 was installed on a real Supervisor,
-  which accepted the manifest and rendered the options form. Still to
-  confirm there: the sidebar panel and the pages behind ingress.
-- **Real entities.** Confirm on the Devices page that the real cuff and
-  scale are detected and that every metric is mapped. The registry fixture
-  was written from the integrations' source, not captured from the devices.
+- **Real entities.** Confirm on each device's Sensors page that every
+  metric is mapped. The registry fixture was written from the integrations'
+  source, not captured from the devices.
+- **Real readings.** A cuff reading and a weighing arriving in the table.
+- **Recorder.** The exclusion list and the purge against the real history.
 - **Real event order.** With `log_level: debug` the app logs each watched
   state change (entity only, never the value), which shows the order and
   timing of a real reading.
