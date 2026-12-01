@@ -10,7 +10,7 @@ from unittest import mock
 
 from app import config as config_module
 from app import db, ingest, sources
-from tests.fake_ha import DEFAULT_TOKEN, FakeHA, load_fixture
+from tests.fake_ha import DEFAULT_TOKEN, FakeHA
 
 CUFF = "hem_7600t_e_21e8"
 SCALE = "sensor.mi_body_composition_scale_5ab3"
@@ -54,8 +54,7 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
             # Name and kind are placeholders: ingestion fills in what it finds.
             db.watch_device(self.conn, kind="temperature", name="?", ha_device_id=ha_device_id, config={})
 
-    def make_config(self, token=DEFAULT_TOKEN, options=None):
-        overrides = config_module.parse_options(options or load_fixture("options.json"))
+    def make_config(self, token=DEFAULT_TOKEN):
         return config_module.Config(
             ha_url=self.fake.url,
             ha_token=token,
@@ -63,7 +62,6 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
             host="127.0.0.1",
             port=0,
             allowed_clients=frozenset(),
-            overrides=overrides,
             log_level="INFO",
         )
 
@@ -162,6 +160,31 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(found["fake0other0device"]["config"])
         self.assertEqual(self.status.candidate(SCALE_DEVICE)["name"], "Bathroom scale")
         self.assertIsNone(self.status.candidate("nope"))
+        # Each device carries its sensors, for the page where they are set by hand.
+        sensors = {e["entity_id"]: e for e in found[SCALE_DEVICE]["entities"]}
+        self.assertEqual(
+            {entity_id: (e["used"], e["note"], e["reading"], e["chosen"]) for entity_id, e in sensors.items()},
+            {
+                f"{SCALE}_weight": ("weight", "", "70.25 kg", ""),
+                f"{SCALE}_impedance": ("impedance", "", "512 Ω", ""),
+                f"{SCALE}_weight_non_stabilized": ("", "non-stabilized weight", "70.25 kg", ""),
+            },
+        )
+        self.assertEqual([e["entity_id"] for e in found["fake0other0device"]["entities"]], ["sensor.unrelated_power"])
+
+    async def test_a_choice_made_by_hand_makes_an_unsupported_device_supported(self):
+        await self.start_ingestor(watch=())
+        await self.ready()
+        self.assertIsNone(self.status.candidate("fake0other0device")["kind"])
+        # What the Sensors page does: save the choice, then ask for a resync.
+        self.ingestor.ready.clear()
+        db.set_overrides(self.conn, "fake0other0device", {"sensor.unrelated_power": "weight"})
+        self.status.request_resync()
+        await self.ready()
+        plug = self.status.candidate("fake0other0device")
+        self.assertEqual(plug["kind"], "body_composition")
+        self.assertEqual(plug["entities"][0]["chosen"], "weight")
+        self.assertEqual(plug["entities"][0]["used"], "weight")
 
     async def test_a_device_watched_while_running_is_picked_up_at_once(self):
         await self.start_ingestor(watch=())
@@ -313,15 +336,10 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("s3cret-wrong-token", repr(self.make_config(token="s3cret-wrong-token")))
         self.assertEqual(self.stored(), [])
 
-    async def test_missing_device_unsupported_device_and_override(self):
-        options = {
-            # Wrong on purpose: treat the battery sensor as the temperature.
-            "entity_overrides": [
-                {"entity_id": "sensor.thermometer_battery", "metric": "temperature"},
-                {"entity_id": THERMO, "metric": "ignore"},
-            ],
-        }
-        await self.start_ingestor(watch=("does-not-exist", "fake0other0device", THERMO_DEVICE), options=options)
+    async def test_missing_device_unsupported_device_and_choices_made_by_hand(self):
+        # Wrong on purpose: treat the battery sensor as the temperature.
+        db.set_overrides(self.conn, THERMO_DEVICE, {"sensor.thermometer_battery": "temperature", THERMO: "ignore"})
+        await self.start_ingestor(watch=("does-not-exist", "fake0other0device", THERMO_DEVICE))
         await self.ready()
         notes = self.status.snapshot()["device_notes"]
         self.assertEqual(notes["does-not-exist"], "This device is no longer in Home Assistant.")

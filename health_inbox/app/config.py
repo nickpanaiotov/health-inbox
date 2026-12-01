@@ -19,19 +19,6 @@ SUPERVISOR_CORE_URL = "http://supervisor/core"
 
 
 @dataclass(frozen=True)
-class EntityOverride:
-    """One entry of the `entity_overrides` option: force an entity to a metric.
-
-    `ha_device_id` is only needed when the entity is not attached to a watched
-    device in the HA registry. A metric of "ignore" drops the entity.
-    """
-
-    entity_id: str
-    metric: str
-    ha_device_id: str | None = None
-
-
-@dataclass(frozen=True)
 class Config:
     ha_url: str
     # repr=False keeps the token out of any accidental log or traceback.
@@ -40,7 +27,6 @@ class Config:
     host: str
     port: int
     allowed_clients: frozenset[str]
-    overrides: tuple[EntityOverride, ...]
     log_level: str
 
     @property
@@ -81,27 +67,6 @@ def _load_options(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def parse_options(options: dict) -> tuple[EntityOverride, ...]:
-    """Validate the `entity_overrides` option.
-
-    Bad entries are logged and skipped so one typo does not stop ingestion.
-    Which devices to watch is not an option: it is chosen on the app's
-    Devices page and kept in the database.
-    """
-    overrides: list[EntityOverride] = []
-    for raw in options.get("entity_overrides") or []:
-        if not isinstance(raw, dict):
-            continue
-        entity_id = str(raw.get("entity_id") or "").strip()
-        metric = str(raw.get("metric") or "").strip()
-        if not entity_id or not metric:
-            _LOG.error("Ignoring entity override %r: need entity_id and metric", raw)
-            continue
-        device_id = str(raw.get("device_id") or "").strip() or None
-        overrides.append(EntityOverride(entity_id, metric, device_id))
-    return tuple(overrides)
-
-
 def load(env: dict[str, str] | None = None) -> Config:
     env = dict(os.environ if env is None else env)
     ha_url = (env.get("HA_URL") or SUPERVISOR_CORE_URL).rstrip("/")
@@ -109,7 +74,6 @@ def load(env: dict[str, str] | None = None) -> Config:
     db_path = env.get("DB_PATH") or "/data/health.db"
     options_path = env.get("OPTIONS_PATH") or "/data/options.json"
     options = _load_options(options_path)
-    overrides = parse_options(options)
     allowed = frozenset(
         part.strip() for part in (env.get("ALLOWED_CLIENTS") or "").split(",") if part.strip()
     )
@@ -120,6 +84,5 @@ def load(env: dict[str, str] | None = None) -> Config:
         host=env.get("HOST") or "0.0.0.0",
         port=int(env.get("PORT") or 8099),
         allowed_clients=allowed,
-        overrides=overrides,
         log_level=str(env.get("LOG_LEVEL") or options.get("log_level") or "info").upper(),
     )

@@ -17,7 +17,15 @@ and purge their history, is in [`health_inbox/DOCS.md`](health_inbox/DOCS.md).
 
 **As a custom repository:** in Home Assistant go to **Settings → Apps → App
 store**, open the menu, choose **Repositories**, and add this repository's
-URL. Then install **Health Inbox**.
+URL. Then install **Health Inbox**. The repository has to be public.
+
+The repository must use Git's SHA-1 object format. Home Assistant can
+install from a SHA-256 repository but cannot update from it: "Check for
+updates" then reports no updates, and the Supervisor log shows
+`BadName: Ref '…' did not resolve to an object`. This repository was
+recreated as SHA-1 for that reason, with the same history under new commit
+hashes. GitHub fixes the format when a repository is created
+(`hash_algorithm` in its API) and cannot change it afterwards.
 
 **From the local folder during development:** copy the `health_inbox/`
 folder into `/local_apps` on the Home Assistant machine (Samba or SSH app),
@@ -103,15 +111,13 @@ differs between the two modes.
 | `HA_URL` | `http://supervisor/core` | Base URL. The WebSocket URL is derived from it (`…/api/websocket`). |
 | `HA_TOKEN` | `$SUPERVISOR_TOKEN` | Access token. |
 | `DB_PATH` | `/data/health.db` | Database file. |
-| `OPTIONS_PATH` | `/data/options.json` | The app options (`entity_overrides`, `log_level`). A missing file means the defaults. |
+| `OPTIONS_PATH` | `/data/options.json` | The app options, which hold only `log_level`. A missing file means the default. |
 | `HOST`, `PORT` | `0.0.0.0`, `8099` | Where the UI listens. |
 | `ALLOWED_CLIENTS` | empty (anyone) | Comma-separated client addresses allowed to use the UI. `run.sh` sets it to the ingress address `172.30.32.2`. |
 
 1. Copy `.env.example` to `.env` and put a long-lived access token in it.
 2. Run `make run-real` and choose the devices on the app's Devices page.
    Real readings go to `.local/health.db`.
-3. Only if you need entity overrides: write them to `.local/options.json`,
-   in the same shape as `health_inbox/tests/fixtures/options.json`.
 
 **Secrets and real data.** The token is full access to Home Assistant. It
 lives only in `.env`, which is ignored by git, and the app never logs it.
@@ -142,8 +148,8 @@ app's Devices page with a Watch button.
 **A device from another integration that measures the same thing** (another
 brand of scale, say) is usually detected as well, because entities are also
 matched by the `weight` and `temperature` device classes and by the usual
-endings of entity IDs. If it is listed as unsupported, `entity_overrides` in
-the app options names its entities. The table in
+endings of entity IDs. If it is listed as unsupported, its Sensors page in
+the app lets the user say what each sensor is, from menus. The table in
 [`DOCS.md`](health_inbox/DOCS.md) says what each kind expects of a device.
 To support an integration's own keys out of the box, add them to that
 kind's rule table in `app/sources.py`.
@@ -159,7 +165,9 @@ All paths are inside `health_inbox/`.
    for one metric: by translation key, by a fragment of the unique ID, or by
    the end of the entity ID. Use them for the new kind in `resolve_mapping`,
    and list the metrics the kind cannot work without in `REQUIRED_METRICS`:
-   a device is of this kind when all of them are found. Take the keys from
+   a device is of this kind when all of them are found. Add the kind's
+   metrics to `KIND_METRICS`, which fills the menus of the Sensors page.
+   Take the keys from
    the integration's source instead of guessing entity IDs. Entities that
    are not ingested but hold the same health values, such as derived
    sensors, go into the mapping's `related` list, which puts them in the
@@ -222,6 +230,10 @@ Checked against the current developer docs and upstream source (December 2026):
   recorder, and catch-up dedupes that by the cuff's timestamp.
 - **Xiaomi BLE.** Stabilized weight (`mass_kg`), non-stabilized weight
   (diagnostic, ignored) and impedance keys.
+- **Repository updates.** The Supervisor's clone and update steps
+  (GitPython 3.2.1) were replayed against this repository: a clone at 0.1.0
+  updates to 0.2.0. The same steps fail on a SHA-256 repository, which is
+  what the first repository was.
 - **The image** builds and the app runs in it with a simulated Supervisor:
   options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, and the
   ingress source address.

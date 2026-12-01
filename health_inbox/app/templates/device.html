@@ -1,0 +1,21 @@
+<p><a href="devices">← Devices</a></p>
+<h1>$name</h1>
+<p class="hint">$detail</p>
+<p class="lead">$verdict</p>
+
+<p>The app decides by itself what each sensor of a device is for. Change a row only where it got one wrong, or to tell it about a sensor it did not recognise. <span class="hint">Readings as of $as_of.</span></p>
+
+<form method="post" action="device">
+  <input type="hidden" name="id" value="$id">
+  <div class="table-wrap">
+  <table class="entities-table">
+  <thead>
+  <tr><th>Sensor</th><th>Reads now</th><th>Used as</th><th>Use as</th></tr>
+  </thead>
+  <tbody>
+  $rows
+  </tbody>
+  </table>
+  </div>
+  <p class="actions"><button type="submit">Save</button> <a href="devices">Cancel</a></p>
+</form>

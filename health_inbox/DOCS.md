@@ -55,39 +55,37 @@ hass-omron and Xiaomi BLE, by the usual endings of entity IDs (`_systolic`,
 `_weight`, …), and by the `weight` and `temperature` device classes, so
 another brand often works without any setup.
 
-### 4. Entity overrides (only if needed)
+### 4. Setting sensors by hand (only if needed)
 
-When a device is listed as unsupported although it measures one of these, or
-when a watched device shows a wrong or missing entity, name the entities
-yourself on the app's **Configuration** tab and restart the app:
+Every device in the list has a **Sensors** link. It opens a page with each
+sensor of that device: its name, what it reads right now, what the app uses
+it for, and a menu.
 
-```yaml
-entity_overrides:
-  - entity_id: sensor.my_cuff_sys
-    metric: systolic
-  - entity_id: sensor.something_else
-    metric: ignore
-```
+Leave the menus on **Automatic** unless something is wrong:
 
-Metrics: `measured_at`, `systolic`, `diastolic`, `pulse`, `irregular_pulse`,
-`body_movement`, `cuff_fit`, `improper_position` (blood pressure); `weight`,
-`impedance` (scale); `temperature`. Add `device_id` to an override when the
-entity does not belong to the device it should count for.
+- A device is listed as **Unsupported** although it measures blood pressure,
+  weight or temperature. Pick what each of its sensors is, for example
+  "Weight", and save. The page then says what the device is read as.
+- A watched device uses the wrong sensor, or two sensors compete for the
+  same thing. Set the wrong one to **Do not use**.
+
+Saving takes effect at once. Setting every menu back to **Automatic** undoes
+it.
 
 A device that reports something else altogether needs a new kind in the
 app's code. The steps are in the repository's README, under "Adding devices
 and new kinds of source".
 
-### Options
+### The Configuration tab
 
-| Option | Meaning |
-|---|---|
-| `entity_overrides` | Empty unless the automatic mapping is wrong. See above. |
-| `log_level` | `debug`, `info`, `warning` or `error`. Measurement values are never logged. |
+Nothing has to be set on the app's **Configuration** tab in Home Assistant.
+It holds one option, `log_level` (`debug`, `info`, `warning` or `error`).
+Measurement values are never logged.
 
-Version 0.1 listed the devices in a `devices` option. That option is gone.
-Devices it was already collecting from stay watched; choose any others on
-the Devices page.
+Earlier versions asked for devices (0.1) and entity overrides (0.2) there.
+Both are gone, because that form cannot offer lists to pick from. Devices
+that were already being collected from stay watched; overrides typed there
+are not carried over and can be set again on the Sensors page.
 
 ## Removing the data from Home Assistant
 
@@ -139,7 +137,8 @@ That is one value per sensor, not a history, and the integrations need it.
 - **People**: add, rename, archive. Archived people leave the assign menus
   but keep their measurements and remain a filter. A person can be deleted
   only while they have no measurements.
-- **Devices**: choose what to collect from, and see how each device is read.
+- **Devices**: choose what to collect from, see how each device is read, and
+  set a sensor by hand where the app got one wrong.
 - **Settings**: connection status, the recorder list, purge, and export (the
   SQLite database, or a CSV of any filtered view).
 

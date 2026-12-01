@@ -27,8 +27,7 @@ run:
 		HOST=127.0.0.1 $(PYTHON) -m app
 
 # Reads HA_URL and HA_TOKEN from .env. Devices are chosen on the app's Devices
-# page; .local/options.json is only needed for entity overrides. Real
-# readings end up in .local/health.db.
+# page. Real readings end up in .local/health.db.
 run-real:
 	@test -f .env || { echo "Create .env from .env.example first."; exit 1; }
 	cd $(APP_DIR) && set -a && . ../.env && set +a && \

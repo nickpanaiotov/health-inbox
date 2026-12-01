@@ -134,6 +134,13 @@ _SCALE_IGNORED = ("weight_non_stabilized",)
 # detected: the first whose required metrics are all found wins.
 KINDS = ("blood_pressure", "body_composition", "temperature")
 
+# Every metric a kind can hold. An entity can be set to any of them by hand.
+KIND_METRICS = {
+    "blood_pressure": tuple(rule.metric for rule in _BLOOD_PRESSURE_RULES),
+    "body_composition": tuple(rule.metric for rule in _SCALE_RULES),
+    "temperature": ("temperature",),
+}
+
 REQUIRED_METRICS = {
     "blood_pressure": ("measured_at", "systolic", "diastolic"),
     "body_composition": ("weight",),
@@ -192,9 +199,9 @@ def resolve_mapping(
 ) -> Mapping:
     """Map the registry entities of one device to metrics.
 
-    `entities` are entity-registry entries of the device (plus any entity an
-    override attaches to it). `overrides` maps entity_id to a metric name, or
-    to "ignore".
+    `entities` are entity-registry entries of the device. `overrides` are the
+    choices made by hand on the device's Entities page: entity_id to a metric
+    name, or to "ignore".
     """
     overrides = overrides or {}
     mapping = Mapping()
@@ -203,7 +210,7 @@ def resolve_mapping(
         if metric in mapping.metrics:
             mapping.problems.append(
                 f"{metric}: both {mapping.metrics[metric]} and {entity_id} match; "
-                "choose one with entity_overrides"
+                "choose one on the device's Sensors page"
             )
             mapping.unmapped.append(entity_id)
         else:
@@ -215,7 +222,7 @@ def resolve_mapping(
         if entity_id in overrides:
             metric = overrides[entity_id]
             if metric == "ignore":
-                mapping.ignored[entity_id] = "ignored by entity_overrides"
+                mapping.ignored[entity_id] = "ignored by hand"
             else:
                 assign(metric, entity_id)
         else:
@@ -275,7 +282,7 @@ def resolve_mapping(
             # A metric taken by an override is not available to auto-mapping.
             if _matches(rule, entity):
                 if rule.metric in mapping.metrics and mapping.metrics[rule.metric] in overrides:
-                    mapping.ignored[entity_id] = f"{rule.metric} is set by entity_overrides"
+                    mapping.ignored[entity_id] = f"{rule.metric} is set by hand"
                 else:
                     assign(rule.metric, entity_id)
                 break

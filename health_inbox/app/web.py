@@ -132,6 +132,8 @@ class WebApp:
             ("POST", "people"): self._people_action,
             ("GET", "devices"): self._devices,
             ("POST", "devices"): self._devices_action,
+            ("GET", "device"): self._device,
+            ("POST", "device"): self._device_save,
             ("GET", "settings"): self._settings,
             ("GET", "purge"): self._purge_confirm,
             ("POST", "purge"): self._purge,
@@ -471,6 +473,7 @@ class WebApp:
             else "",
             action="unwatch" if watched else "watch",
             action_label="Stop watching" if watched else "Watch again",
+            entities_q=urlencode({"id": row["ha_device_id"] or ""}),
         )
 
     def _devices(self, request: Request, conn) -> Response:
@@ -533,6 +536,7 @@ class WebApp:
                     detail=detail,
                     kind=kind,
                     action=action,
+                    entities_q=urlencode({"id": candidate["id"]}),
                 )
 
             parts = []
@@ -579,15 +583,8 @@ class WebApp:
         ha_device_id = request.f("id")
         target = "devices" + (f"?{urlencode({'q': request.f('q')})}" if request.f("q") else "")
         if action == "refresh":
-            before = self.status.snapshot()["candidates_at"]
-            self.status.request_resync()
-            # The answer normally arrives within a second; do not make the
-            # browser wait for a Home Assistant that is not there.
-            deadline = time.monotonic() + REFRESH_WAIT_SECONDS
-            while time.monotonic() < deadline:
-                if self.status.snapshot()["candidates_at"] != before:
-                    return self._redirect(target, msg="Device list refreshed.")
-                time.sleep(0.1)
+            if self._resync_and_wait():
+                return self._redirect(target, msg="Device list refreshed.")
             return self._redirect(target, err="Home Assistant has not answered yet. The list updates when it does.")
         if action == "watch":
             candidate = self.status.candidate(ha_device_id)
@@ -612,6 +609,120 @@ class WebApp:
             kept = " Its measurements are kept." if row["measurements"] else ""
             return self._redirect(target, msg=f"Stopped watching {row['name']}.{kept}")
         return self._redirect(target, err="Unknown action.")
+
+    def _resync_and_wait(self) -> bool:
+        """Ask ingestion for a fresh device list and wait briefly for it.
+
+        Returns False when Home Assistant has not answered in time. The
+        answer normally arrives within a second; the browser is not made to
+        wait for a Home Assistant that is not there.
+        """
+        before = self.status.snapshot()["candidates_seq"]
+        self.status.request_resync()
+        deadline = time.monotonic() + REFRESH_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if self.status.snapshot()["candidates_seq"] != before:
+                return True
+            time.sleep(0.1)
+        return False
+
+    # --- one device's entities --------------------------------------------
+
+    @staticmethod
+    def _metric_choices(chosen: str) -> Safe:
+        """Options of an entity's "Use as" menu, grouped by kind of device."""
+        head = options([("", "Automatic"), ("ignore", "Do not use")], chosen)
+        groups = join(
+            Safe(
+                f'<optgroup label="{esc(present.device_kind_label(kind))}">'
+                + options([(metric, present.metric_label(metric)) for metric in metrics], chosen)
+                + "</optgroup>"
+            )
+            for kind, metrics in sources.KIND_METRICS.items()
+        )
+        return Safe(head + groups)
+
+    def _device(self, request: Request, conn) -> Response:
+        candidate = self.status.candidate(request.q("id"))
+        if candidate is None:
+            return self._redirect("devices", err="That device is not in Home Assistant's list. Refresh the list and try again.")
+        tz = self._tz()
+        if candidate["kind"]:
+            verdict = Safe(f"Read as: <strong>{esc(present.device_kind_label(candidate['kind']))}</strong>")
+        else:
+            verdict = Safe(f"<strong>Unsupported</strong> ({esc(candidate['reason'])})")
+
+        def used(entity: dict) -> str:
+            if entity["used"]:
+                return present.metric_label(entity["used"])
+            return f"Not used ({entity['note']})" if entity["note"] else "Not used"
+
+        def label(entity: dict) -> Safe:
+            code = Safe(f"<code>{esc(entity['entity_id'])}</code>")
+            if entity["name"] and entity["name"] != entity["entity_id"]:
+                return Safe(f"{esc(entity['name'])}<br>{code}")
+            return code
+
+        # Sensors in use first, in the order of their metrics, then the rest.
+        order = {metric: index for index, metric in enumerate(present.METRIC_ORDER)}
+        entities = sorted(
+            candidate["entities"],
+            key=lambda e: (0, order.get(e["used"], 99)) if e["used"] else (1, 0),
+        )
+        rows = join(
+            render(
+                "entity_row.html",
+                label=label(entity),
+                entity_id=entity["entity_id"],
+                reading=entity["reading"] or "—",
+                used=used(entity),
+                choices=self._metric_choices(entity["chosen"]),
+            )
+            for entity in entities
+        )
+        if not candidate["entities"]:
+            rows = Safe('<tr><td colspan="4" class="empty">This device has no sensors.</td></tr>')
+        detail = " ".join(part for part in (candidate["manufacturer"], candidate["model"]) if part)
+        content = render(
+            "device.html",
+            name=candidate["name"],
+            detail=detail,
+            verdict=verdict,
+            as_of=present.local_time(self.status.snapshot()["candidates_at"], tz),
+            id=candidate["id"],
+            rows=rows,
+        )
+        return self._page(candidate["name"], content, request, current="")
+
+    def _device_save(self, request: Request, conn) -> Response:
+        ha_device_id = request.f("id")
+        candidate = self.status.candidate(ha_device_id)
+        if candidate is None:
+            return self._redirect("devices", err="That device is not in Home Assistant's list. Refresh the list and try again.")
+        target = "device?" + urlencode({"id": ha_device_id})
+        allowed = {metric for metrics in sources.KIND_METRICS.values() for metric in metrics} | {"ignore"}
+        choices: dict[str, str] = {}
+        # Only this device's own entities can be set, whatever the form says.
+        for entity in candidate["entities"]:
+            choice = request.f("use:" + entity["entity_id"])
+            if choice in allowed:
+                choices[entity["entity_id"]] = choice
+        taken: dict[str, str] = {}
+        for entity_id, metric in choices.items():
+            if metric != "ignore" and metric in taken:
+                return self._redirect(
+                    target,
+                    err=f"Two entities are set to {present.metric_label(metric)}. Choose one of them.",
+                )
+            taken[metric] = entity_id
+        db.set_overrides(conn, ha_device_id, choices)
+        if not self._resync_and_wait():
+            return self._redirect(target, msg="Saved. The result shows here once Home Assistant answers.")
+        fresh = self.status.candidate(ha_device_id) or candidate
+        if fresh["kind"]:
+            label = present.device_kind_label(fresh["kind"]).lower()
+            return self._redirect(target, msg=f"Saved. {fresh['name']} is read as a {label}.")
+        return self._redirect(target, err=f"Saved, but {fresh['name']} is still unsupported: {fresh['reason']}.")
 
     # --- settings ---------------------------------------------------------
 

@@ -76,6 +76,16 @@ MIGRATIONS: tuple[str, ...] = (
     UPDATE device SET kind = 'blood_pressure' WHERE kind = 'omron_bp';
     UPDATE device SET kind = 'body_composition' WHERE kind = 'xiaomi_scale';
     """,
+    # 3: choices made by hand about which entity carries which metric. They
+    # were an app option before; now they are made in the app, from lists.
+    """
+    CREATE TABLE entity_override (
+      entity_id     TEXT PRIMARY KEY,
+      ha_device_id  TEXT NOT NULL,
+      metric        TEXT NOT NULL
+    );
+    CREATE INDEX entity_override_device ON entity_override(ha_device_id);
+    """,
 )
 
 
@@ -245,6 +255,28 @@ def unwatch_device(conn: sqlite3.Connection, ha_device_id: str) -> bool:
         else:
             conn.execute("DELETE FROM device WHERE id = ?", (row["id"],))
     return True
+
+
+def overrides_by_device(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+    """Entity choices made by hand: ha_device_id -> {entity_id: metric or "ignore"}."""
+    found: dict[str, dict[str, str]] = {}
+    for row in conn.execute("SELECT entity_id, ha_device_id, metric FROM entity_override"):
+        found.setdefault(row["ha_device_id"], {})[row["entity_id"]] = row["metric"]
+    return found
+
+
+def set_overrides(conn: sqlite3.Connection, ha_device_id: str, choices: dict[str, str]) -> None:
+    """Replace the choices made by hand for one device.
+
+    An entity left out of `choices` goes back to automatic mapping.
+    """
+    with conn:
+        conn.execute("DELETE FROM entity_override WHERE ha_device_id = ?", (ha_device_id,))
+        # An entity belongs to one device: a choice made for it elsewhere is replaced.
+        conn.executemany(
+            "INSERT OR REPLACE INTO entity_override (entity_id, ha_device_id, metric) VALUES (?, ?, ?)",
+            [(entity_id, ha_device_id, metric) for entity_id, metric in sorted(choices.items())],
+        )
 
 
 def list_devices(conn: sqlite3.Connection, *, watched: bool | None = None) -> list[sqlite3.Row]:

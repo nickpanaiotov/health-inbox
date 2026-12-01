@@ -127,7 +127,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.ha_token, "sup")
         self.assertEqual(config.db_path, "/data/health.db")
         self.assertEqual((config.host, config.port), ("0.0.0.0", 8099))
-        self.assertEqual(config.overrides, ())
+        self.assertEqual(config.log_level, "INFO")
 
     def test_local_settings(self):
         config = config_module.load(
@@ -149,21 +149,15 @@ class ConfigTests(unittest.TestCase):
         config = config_module.load({"HA_URL": "http://user:pw@ha.test:8123", "OPTIONS_PATH": "/nonexistent"})
         self.assertEqual(config.ha_display_url, "http://ha.test:8123")
 
-    def test_options_parsing_skips_bad_entries(self):
-        overrides = config_module.parse_options(
-            {
-                # A `devices` option left over from version 0.1 is ignored:
-                # devices are chosen in the app now.
-                "devices": [{"device_id": "abc", "kind": "omron_bp"}],
-                "entity_overrides": [
-                    {"entity_id": "sensor.x", "metric": "weight", "device_id": "abc"},
-                    {"entity_id": "sensor.y"},
-                    "nonsense",
-                ],
-            }
-        )
-        self.assertEqual(overrides, (config_module.EntityOverride("sensor.x", "weight", "abc"),))
-        self.assertEqual(config_module.parse_options({}), ())
+    def test_log_level_comes_from_the_options_unless_the_environment_sets_it(self):
+        import json, tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
+            # Options left over from earlier versions are ignored.
+            json.dump({"log_level": "debug", "devices": [], "entity_overrides": []}, fh)
+            fh.flush()
+            self.assertEqual(config_module.load({"OPTIONS_PATH": fh.name}).log_level, "DEBUG")
+            self.assertEqual(config_module.load({"OPTIONS_PATH": fh.name, "LOG_LEVEL": "error"}).log_level, "ERROR")
 
 
 if __name__ == "__main__":

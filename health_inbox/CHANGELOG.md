@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- Every device has a **Sensors** page. It lists the device's sensors with
+  what each reads now and what the app uses it for, and a menu per sensor to
+  set it by hand: a metric, "Do not use", or back to "Automatic".
+- The `entity_overrides` option is gone. Typing entity IDs into Home
+  Assistant's Configuration tab was the last free-text setup step; that tab
+  now holds only the log level. Overrides entered there under 0.2.0 are not
+  carried over.
+- Fix: refreshing the device list twice within one second no longer reports
+  that Home Assistant did not answer.
+
 ## 0.2.0
 
 - New **Devices** page. It lists the devices Home Assistant has, works out

@@ -36,7 +36,11 @@ DEVICE_CONFIG = {
 UNSUPPORTED_REASON = "no blood pressure, weight or temperature sensor found"
 
 
-def candidate(device_id, name, kind=None, *, maker="", model="", via="", config=None):
+def sensor(entity_id, name="", reading="", used="", note="", chosen=""):
+    return {"entity_id": entity_id, "name": name, "reading": reading, "used": used, "note": note, "chosen": chosen}
+
+
+def candidate(device_id, name, kind=None, *, maker="", model="", via="", config=None, entities=()):
     return {
         "id": device_id,
         "name": name,
@@ -46,6 +50,7 @@ def candidate(device_id, name, kind=None, *, maker="", model="", via="", config=
         "kind": kind,
         "reason": "" if kind else UNSUPPORTED_REASON,
         "config": (config or {"metrics": {}}) if kind else None,
+        "entities": list(entities),
     }
 
 
@@ -55,7 +60,16 @@ CANDIDATES = [
     candidate("dev-user", "Ana", "blood_pressure", maker="Omron", model="HEM-7600T-E", via="Cuff"),
     candidate("dev-thermo", "Thermometer", "temperature", maker="Acme", model="T1",
               config={"metrics": {"temperature": "sensor.thermo_temperature"}}),
-    candidate("dev-plug", "Kitchen plug <b>", maker="Acme"),
+    candidate(
+        "dev-plug",
+        "Kitchen plug <b>",
+        maker="Acme",
+        entities=[
+            sensor("sensor.plug_load", "Plug load <i>", "71.9 kg"),
+            sensor("sensor.plug_ohms", "", "480 Ω"),
+            sensor("sensor.plug_rssi", "Signal", "-60 dBm", note="diagnostic entity"),
+        ],
+    ),
     candidate("dev-lamp", "Desk lamp"),
 ]
 
@@ -77,7 +91,6 @@ class WebTestCase(unittest.TestCase):
             host="127.0.0.1",
             port=0,
             allowed_clients=frozenset(),
-            overrides=(),
             log_level="INFO",
         )
         self.status = Status()
@@ -487,16 +500,118 @@ class DevicesPageTests(WebTestCase):
         self.assertIn("Unknown action.", self.text(self.follow(self.post("devices", {"action": "explode"}))))
 
     def test_refresh_waits_for_a_new_list(self):
-        self.status.set_resync_hook(lambda: self.status.update(candidates_at="2026-02-03T05:10:00+00:00"))
+        self.status.set_resync_hook(lambda: self.status.publish_candidates(CANDIDATES, "2026-02-03T05:10:00+00:00"))
         page = self.follow(self.post("devices", {"action": "refresh"}))
         self.assertIn("Device list refreshed.", self.text(page))
         self.assertIn("As of 2026-02-03 07:10.", self.text(page))
+
+    def test_two_refreshes_within_one_second_are_both_seen(self):
+        """The list's timestamp has one-second resolution; a count tells lists apart."""
+        same_moment = "2026-02-03T05:10:00+00:00"
+        self.status.set_resync_hook(lambda: self.status.publish_candidates(CANDIDATES, same_moment))
+        with mock.patch.object(web_module, "REFRESH_WAIT_SECONDS", 0.3):
+            for _ in range(2):
+                page = self.follow(self.post("devices", {"action": "refresh"}))
+                self.assertIn("Device list refreshed.", self.text(page))
 
     def test_refresh_gives_up_when_home_assistant_does_not_answer(self):
         with mock.patch.object(web_module, "REFRESH_WAIT_SECONDS", 0.25):
             page = self.follow(self.post("devices", {"action": "refresh"}))
         self.assertIn("Home Assistant has not answered yet.", self.text(page))
         self.assertEqual(len(self.resyncs), 1)
+
+
+class SensorsPageTests(WebTestCase):
+    """One device's sensors, each with a menu instead of a typed entity ID."""
+
+    def test_page_lists_the_sensors_with_a_menu_each(self):
+        html = self.text(self.get("device?id=dev-plug"))
+        self.assertIn(f"<strong>Unsupported</strong> ({UNSUPPORTED_REASON})", html)
+        self.assertIn("Kitchen plug &lt;b&gt;", html)
+        for expected in ("71.9 kg",
+                         "Not used (diagnostic entity)", 'name="use:sensor.plug_load"',
+                         '<option value="" selected>Automatic</option>', '<option value="ignore">Do not use</option>',
+                         '<optgroup label="Blood pressure monitor">', '<optgroup label="Scale">',
+                         '<option value="weight">Weight</option>', '<option value="systolic">Systolic</option>',
+                         'href="devices"'):
+            self.assertIn(expected, html)
+        self.assertEqual(html.count("<select"), 3)
+        self.assertNotIn("<i>", html)
+        # A sensor without a friendly name is shown by its entity ID alone.
+        self.assertIn("<td><code>sensor.plug_ohms</code></td>", html)
+        self.assertIn("Plug load &lt;i&gt;<br><code>sensor.plug_load</code>", html)
+
+    def test_supported_device_shows_what_each_sensor_is_used_for(self):
+        self.status.update(candidates=[candidate(
+            "dev-scale", "Scale", "body_composition",
+            entities=[sensor("sensor.s_weight", "Weight", "70 kg", used="weight", chosen="weight"),
+                      sensor("sensor.s_raw", "Raw", "70 kg", note="non-stabilized weight")],
+        )])
+        html = self.text(self.get("device?id=dev-scale"))
+        self.assertIn("Read as: <strong>Scale</strong>", html)
+        self.assertIn("<td>Weight</td>", html)
+        self.assertLess(html.index("sensor.s_weight"), html.index("sensor.s_raw"))  # sensors in use come first
+        self.assertIn("Not used (non-stabilized weight)", html)
+        self.assertIn('<option value="weight" selected>Weight</option>', html)
+
+    def test_unknown_device_goes_back_to_the_list(self):
+        for response in (self.get("device?id=nope"), self.post("device", {"id": "nope"})):
+            self.assertIn("That device is not in Home Assistant", self.text(self.follow(response)))
+
+    def test_saving_choices_stores_them_and_reports_the_new_verdict(self):
+        def resync():
+            # Ingestion reads the choices and publishes what the device is now.
+            chosen = db.overrides_by_device(self.conn).get("dev-plug", {})
+            supported = chosen.get("sensor.plug_load") == "weight"
+            self.status.publish_candidates(
+                [candidate("dev-plug", "Kitchen plug", "body_composition" if supported else None)]
+            )
+
+        self.status.set_resync_hook(resync)
+        response = self.post("device", {
+            "id": "dev-plug",
+            "use:sensor.plug_load": "weight",
+            "use:sensor.plug_ohms": "impedance",
+            "use:sensor.plug_rssi": "",
+            "use:sensor.someone_elses": "systolic",  # not this device's sensor: dropped
+        })
+        self.assertTrue(dict(response.headers)["Location"].startswith("device?id=dev-plug&msg="))
+        self.assertIn("Saved. Kitchen plug is read as a scale.", self.text(self.follow(response)))
+        self.assertEqual(
+            db.overrides_by_device(self.conn),
+            {"dev-plug": {"sensor.plug_load": "weight", "sensor.plug_ohms": "impedance"}},
+        )
+
+    def test_saving_can_leave_a_device_unsupported(self):
+        self.status.set_resync_hook(lambda: self.status.publish_candidates(CANDIDATES))
+        page = self.follow(self.post("device", {"id": "dev-plug", "use:sensor.plug_load": "ignore"}))
+        self.assertIn(f"Saved, but Kitchen plug &lt;b&gt; is still unsupported: {UNSUPPORTED_REASON}.", self.text(page))
+        self.assertEqual(db.overrides_by_device(self.conn), {"dev-plug": {"sensor.plug_load": "ignore"}})
+
+    def test_two_sensors_cannot_take_the_same_metric(self):
+        page = self.follow(self.post("device", {
+            "id": "dev-plug", "use:sensor.plug_load": "weight", "use:sensor.plug_ohms": "weight",
+        }))
+        self.assertIn("Two entities are set to Weight. Choose one of them.", self.text(page))
+        self.assertEqual(db.overrides_by_device(self.conn), {})
+        self.assertEqual(self.resyncs, [])
+        # Ignoring several is fine, and so is nonsense in a field: it is dropped.
+        with mock.patch.object(web_module, "REFRESH_WAIT_SECONDS", 0.2):
+            page = self.follow(self.post("device", {
+                "id": "dev-plug", "use:sensor.plug_load": "ignore", "use:sensor.plug_ohms": "ignore",
+                "use:sensor.plug_rssi": "drop table",
+            }))
+        self.assertIn("Saved. The result shows here once Home Assistant answers.", self.text(page))
+        self.assertEqual(
+            db.overrides_by_device(self.conn),
+            {"dev-plug": {"sensor.plug_load": "ignore", "sensor.plug_ohms": "ignore"}},
+        )
+
+    def test_device_lists_link_to_the_sensors_page(self):
+        html = self.text(self.get("devices"))
+        self.assertIn('href="device?id=dev-plug">Sensors</a>', html)
+        self.assertIn('href="device?id=dev-thermo">Sensors</a>', html)
+        self.assertIn('href="device?id=dev-cuff">Sensors</a>', html)
 
 
 class PurgeAgainstFakeHaTests(unittest.IsolatedAsyncioTestCase):
@@ -546,7 +661,7 @@ class HttpServerTests(WebTestCase):
     def test_pages_over_http_with_relative_links_only(self):
         self.add_bp("2026-02-01T06:00:00+00:00")
         base = self.serve()
-        for path in ("/", "/?person=all", "/people", "/devices", "/settings", "/purge", "/measurement?id=1"):
+        for path in ("/", "/?person=all", "/people", "/devices", "/device?id=dev-plug", "/settings", "/purge", "/measurement?id=1"):
             with urllib.request.urlopen(base + path) as response:
                 html = response.read().decode("utf-8")
                 self.assertEqual(response.status, 200)
