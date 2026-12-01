@@ -1,0 +1,456 @@
+"""The web UI, driven through WebApp.handle and once through a real socket."""
+
+import asyncio
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from app import config as config_module
+from app import db
+from app.db import MetricValue
+from app.ingest import Status
+from app.web import PAGE_SIZE, Request, WebApp, make_server
+from tests.fake_ha import DEFAULT_TOKEN, FakeHA
+
+DEVICE_CONFIG = {
+    "metrics": {"systolic": "sensor.cuff_systolic", "measured_at": "sensor.cuff_measured_at"},
+    "related": ["sensor.cuff_pulse_pressure"],
+    "ignored": {"sensor.cuff_pulse_pressure": "derived by the integration", "sensor.cuff_rssi": "diagnostic entity"},
+    "unmapped": [],
+    "problems": [],
+}
+
+
+class WebTestCase(unittest.TestCase):
+    ha_url = "http://ha.invalid:8123"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db_path = os.path.join(folder.name, "health.db")
+        self.conn = db.connect(self.db_path)
+        self.addCleanup(self.conn.close)
+        db.migrate(self.conn)
+        self.config = config_module.Config(
+            ha_url=self.ha_url,
+            ha_token=DEFAULT_TOKEN,
+            db_path=self.db_path,
+            host="127.0.0.1",
+            port=0,
+            allowed_clients=frozenset(),
+            devices=(config_module.WatchedDevice("dev-cuff", "omron_bp"), config_module.WatchedDevice("dev-new", "temperature")),
+            overrides=(),
+            log_level="INFO",
+        )
+        self.status = Status()
+        self.status.update(time_zone="Europe/Sofia", connected=True, since="2026-02-03T05:00:00+00:00")
+        self.app = WebApp(self.config, self.status)
+        self.cuff = db.upsert_device(self.conn, kind="omron_bp", name="Cuff", ha_device_id="dev-cuff", config=DEVICE_CONFIG)
+        self.scale = db.upsert_device(self.conn, kind="xiaomi_scale", name="Old scale", ha_device_id="dev-gone", config={})
+
+    def add_bp(self, measured_at, systolic=128, diastolic=82):
+        return db.insert_measurement(
+            self.conn,
+            device_id=self.cuff,
+            kind="blood_pressure",
+            measured_at=measured_at,
+            source_key=measured_at,
+            values=[
+                MetricValue("systolic", num=systolic, unit="mmHg"),
+                MetricValue("diastolic", num=diastolic, unit="mmHg"),
+                MetricValue("pulse", num=64, unit="bpm"),
+                MetricValue("measurement_type", text="truread_average"),
+                MetricValue("irregular_pulse", num=1),
+            ],
+        )
+
+    def add_weight(self, measured_at, weight=72.4):
+        return db.insert_measurement(
+            self.conn,
+            device_id=self.scale,
+            kind="body_composition",
+            measured_at=measured_at,
+            source_key=measured_at,
+            values=[MetricValue("weight", num=weight, unit="kg"), MetricValue("impedance", num=498, unit="Ω")],
+        )
+
+    def get(self, target, **headers):
+        parts = urlsplit(target)
+        return self.app.handle(Request("GET", parts.path, parse_qs(parts.query, keep_blank_values=True), {}, headers))
+
+    def post(self, path, fields, **headers):
+        form = parse_qs(urlencode(fields, doseq=True), keep_blank_values=True)
+        return self.app.handle(Request("POST", path, {}, form, headers))
+
+    def follow(self, response):
+        """Follow a redirect the way a browser on the app's root would."""
+        self.assertEqual(response.status, 303)
+        location = dict(response.headers)["Location"]
+        self.assertFalse(location.startswith("/"), location)
+        self.assertNotIn("://", location)
+        return self.get(location[2:] if location.startswith("./") else location)
+
+    def text(self, response):
+        return response.body.decode("utf-8")
+
+    def row_ids(self, response):
+        return [int(i) for i in re.findall(r'name="ids" value="(\d+)" form="bulk"', self.text(response))]
+
+
+class MeasurementPageTests(WebTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bp_old = self.add_bp("2026-02-01T06:00:00+00:00")
+        self.weight = self.add_weight("2026-02-02T21:30:00+00:00")  # 23:30 local, still 2 Feb
+        self.bp_new = self.add_bp("2026-02-02T22:30:00+00:00", 141, 92)  # 00:30 local on 3 Feb
+        self.ana = db.create_person(self.conn, "Ana")
+        self.boris = db.create_person(self.conn, "Boris")
+
+    def test_default_view_is_unassigned_newest_first_in_local_time(self):
+        db.assign(self.conn, [self.bp_old], self.ana)
+        page = self.get("")
+        self.assertEqual(page.status, 200)
+        self.assertEqual(self.row_ids(page), [self.bp_new, self.weight])
+        html = self.text(page)
+        self.assertIn("2026-02-03 00:30", html)
+        self.assertIn("141/92 mmHg · pulse 64 · TruRead · irregular pulse", html)
+        self.assertIn("72.4 kg · impedance 498 Ω", html)
+        self.assertIn('<option value="unassigned" selected>', html)
+
+    def test_filters(self):
+        db.assign(self.conn, [self.bp_old], self.ana)
+        self.assertEqual(self.row_ids(self.get(f"?person={self.ana}")), [self.bp_old])
+        self.assertEqual(self.row_ids(self.get("?person=all")), [self.bp_new, self.weight, self.bp_old])
+        self.assertEqual(self.row_ids(self.get("?person=all&kind=body_composition")), [self.weight])
+        # Date filters use local days: 22:30 UTC on the 2nd is the 3rd in Sofia.
+        self.assertEqual(self.row_ids(self.get("?person=all&from=2026-02-03&to=2026-02-03")), [self.bp_new])
+        self.assertEqual(self.row_ids(self.get("?person=all&from=2026-02-02&to=2026-02-02")), [self.weight])
+        self.assertEqual(self.row_ids(self.get("?person=all&to=2026-02-01")), [self.bp_old])
+        self.assertIn("No measurements match", self.text(self.get(f"?person={self.boris}")))
+        # Nonsense falls back to the default view instead of failing.
+        self.assertEqual(self.get("?person=x&from=tomorrow&page=abc").status, 200)
+
+    def test_assign_one_row_and_return_to_the_same_view(self):
+        response = self.post("assign", {"ids": self.bp_new, "person_id": self.ana, "back": "person=all&kind=blood_pressure"})
+        location = dict(response.headers)["Location"]
+        self.assertTrue(location.startswith("./?person=all&kind=blood_pressure&msg="), location)
+        page = self.follow(response)
+        self.assertIn("Assigned 1 measurement to Ana.", self.text(page))
+        self.assertEqual(db.get_measurement(self.conn, self.bp_new).person_id, self.ana)
+
+    def test_bulk_assign_reassign_and_unassign(self):
+        ids = [self.bp_new, self.weight, self.bp_old]
+        page = self.follow(self.post("assign", {"ids": ids, "person_id": self.ana, "back": "person=unassigned"}))
+        self.assertIn("Assigned 3 measurements to Ana.", self.text(page))
+        self.assertEqual(self.row_ids(page), [])
+        self.follow(self.post("assign", {"ids": [self.weight], "person_id": self.boris, "back": ""}))
+        self.assertEqual(db.get_measurement(self.conn, self.weight).person_name, "Boris")
+        page = self.follow(self.post("assign", {"ids": [self.bp_old, self.weight], "person_id": "none", "back": ""}))
+        self.assertIn("Unassigned 2 measurements.", self.text(page))
+        self.assertEqual(self.row_ids(page), [self.weight, self.bp_old])
+
+    def test_assign_needs_a_selection_and_a_person(self):
+        page = self.follow(self.post("assign", {"person_id": self.ana, "back": ""}))
+        self.assertIn("Select at least one measurement first.", self.text(page))
+        page = self.follow(self.post("assign", {"ids": self.bp_new, "back": ""}))
+        self.assertIn("Choose a person first.", self.text(page))
+        db.set_person_archived(self.conn, self.ana, True)
+        page = self.follow(self.post("assign", {"ids": self.bp_new, "person_id": self.ana, "back": ""}))
+        self.assertIn("Ana is archived and cannot be assigned.", self.text(page))
+        self.assertIsNone(db.get_measurement(self.conn, self.bp_new).person_id)
+
+    def test_archived_person_leaves_assign_menus_but_stays_a_filter(self):
+        db.assign(self.conn, [self.bp_old], self.ana)
+        db.set_person_archived(self.conn, self.ana, True)
+        html = self.text(self.get("?person=all"))
+        bulk = html[html.index('<form id="bulk"') : html.index("</form>", html.index('<form id="bulk"'))]
+        self.assertNotIn("Ana", bulk)
+        self.assertIn("Boris", bulk)
+        filters = html[html.index('<form class="filters"') : html.index("</form>")]
+        self.assertIn("Ana (archived)", filters)
+        self.assertIn('selected disabled>Ana (archived)</option>', html)
+        self.assertEqual(self.row_ids(self.get(f"?person={self.ana}")), [self.bp_old])
+
+    def test_back_cannot_redirect_elsewhere(self):
+        response = self.post("assign", {"ids": self.bp_new, "person_id": self.ana, "back": "https://evil.test/?person=all&x=1"})
+        location = dict(response.headers)["Location"]
+        self.assertTrue(location.startswith("./?person=unassigned&msg="), location)
+
+    def test_detail_page_shows_values_derived_figures_and_ingestion_time(self):
+        page = self.get(f"measurement?id={self.bp_new}&back=person%3Dall")
+        html = self.text(page)
+        self.assertEqual(page.status, 200)
+        for expected in ("141 mmHg", "92 mmHg", "64 bpm", "TruRead average", "Irregular pulse", "Ingested at",
+                         "Derived figures", "Not stored", "Pulse pressure", "49 mmHg", "108.3 mmHg",
+                         "Grade 1 hypertension", 'href="./?person=all"'):
+            self.assertIn(expected, html)
+        self.assertNotIn("Delete measurement</button>", html)
+        self.assertEqual(self.get("measurement?id=9999").status, 404)
+        self.assertEqual(self.get("measurement").status, 404)
+        # No derived block for a kind without derived figures.
+        self.assertNotIn("Derived figures", self.text(self.get(f"measurement?id={self.weight}")))
+
+    def test_assign_from_detail_page_returns_to_it(self):
+        response = self.post("assign", {"ids": self.bp_new, "detail": self.bp_new, "person_id": self.ana, "back": "person=all"})
+        location = dict(response.headers)["Location"]
+        self.assertTrue(location.startswith(f"measurement?id={self.bp_new}&back=person%3Dall&msg="), location)
+        self.assertIn("Assigned 1 measurement to Ana.", self.text(self.follow(response)))
+
+    def test_delete_needs_confirmation(self):
+        confirm = self.text(self.get(f"measurement?id={self.bp_new}&confirm=delete&back=person%3Dall"))
+        self.assertIn("Delete this measurement?", confirm)
+        self.assertIn('action="delete"', confirm)
+        self.assertIsNotNone(db.get_measurement(self.conn, self.bp_new))  # a GET never deletes
+        page = self.follow(self.post("delete", {"id": self.bp_new, "back": "person=all"}))
+        self.assertIn("Measurement deleted.", self.text(page))
+        self.assertEqual(self.row_ids(page), [self.weight, self.bp_old])
+        page = self.follow(self.post("delete", {"id": self.bp_new, "back": ""}))
+        self.assertIn("no longer exists", self.text(page))
+
+    def test_pagination(self):
+        for index in range(PAGE_SIZE + 5):
+            self.add_bp(f"2025-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00")
+        first = self.get("?person=all")
+        self.assertEqual(len(self.row_ids(first)), PAGE_SIZE)
+        self.assertIn(f"Showing 1–{PAGE_SIZE} of {PAGE_SIZE + 8}", self.text(first))
+        self.assertIn('href="./?person=all&amp;page=2"', self.text(first))
+        second = self.get("?person=all&page=2")
+        self.assertEqual(len(self.row_ids(second)), 8)
+        self.assertIn('href="./?person=all"', self.text(second))
+        self.assertEqual(len(self.row_ids(self.get("?person=all&page=99"))), 8)
+
+    def test_cross_site_posts_are_refused(self):
+        response = self.post("delete", {"id": self.bp_new}, **{"sec-fetch-site": "cross-site"})
+        self.assertEqual(response.status, 403)
+        self.assertIsNotNone(db.get_measurement(self.conn, self.bp_new))
+        self.assertEqual(self.post("delete", {"id": self.bp_new}, **{"sec-fetch-site": "same-origin"}).status, 303)
+
+    def test_csv_export_of_the_filtered_view(self):
+        db.assign(self.conn, [self.bp_new], self.ana)
+        response = self.get("export.csv?person=all&from=2026-02-02")
+        self.assertEqual(response.content_type, "text/csv; charset=utf-8")
+        self.assertIn("attachment", dict(response.headers)["Content-Disposition"])
+        rows = list(csv.DictReader(io.StringIO(self.text(response).lstrip("﻿"))))
+        self.assertEqual([int(r["id"]) for r in rows], [self.bp_new, self.weight])
+        self.assertEqual(rows[0]["measured_at_utc"], "2026-02-02T22:30:00+00:00")
+        self.assertEqual(rows[0]["measured_at_local"], "2026-02-03 00:30:00")
+        self.assertEqual((rows[0]["person"], rows[0]["systolic"], rows[0]["systolic_unit"]), ("Ana", "141", "mmHg"))
+        self.assertEqual((rows[0]["measurement_type"], rows[0]["irregular_pulse"], rows[0]["weight"]), ("truread_average", "1", ""))
+        self.assertEqual((rows[1]["weight"], rows[1]["weight_unit"], rows[1]["impedance"], rows[1]["person"]), ("72.4", "kg", "498", ""))
+        self.assertNotIn("pulse_pressure", rows[0])  # derived figures are not exported as stored data
+
+    def test_database_download_is_a_usable_copy(self):
+        response = self.get("health.db")
+        self.assertTrue(response.body.startswith(b"SQLite format 3\x00"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "copy.db")
+            with open(path, "wb") as fh:
+                fh.write(response.body)
+            copy = sqlite3.connect(path)
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM measurement").fetchone()[0], 3)
+            self.assertEqual(copy.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            copy.close()
+
+
+class PeoplePageTests(WebTestCase):
+    def people(self):
+        return {p["name"]: p for p in db.list_people(self.conn)}
+
+    def test_create_rename_archive_restore_delete(self):
+        page = self.follow(self.post("people", {"action": "create", "name": " Ana "}))
+        self.assertIn("Added Ana.", self.text(page))
+        ana = self.people()["Ana"]["id"]
+        self.follow(self.post("people", {"action": "rename", "id": ana, "name": "Anna"}))
+        self.assertIn("Anna", self.people())
+        self.follow(self.post("people", {"action": "archive", "id": ana}))
+        self.assertEqual(self.people()["Anna"]["archived"], 1)
+        self.assertIn("Restore", self.text(self.get("people")))
+        self.follow(self.post("people", {"action": "unarchive", "id": ana}))
+        self.assertEqual(self.people()["Anna"]["archived"], 0)
+        page = self.follow(self.post("people", {"action": "delete", "id": ana}))
+        self.assertIn("Person deleted.", self.text(page))
+        self.assertEqual(self.people(), {})
+
+    def test_errors_are_shown_not_raised(self):
+        self.follow(self.post("people", {"action": "create", "name": "Ana"}))
+        page = self.follow(self.post("people", {"action": "create", "name": "Ana"}))
+        self.assertIn("There is already a person called Ana.", self.text(page))
+        self.assertIn("A name is required.", self.text(self.follow(self.post("people", {"action": "create", "name": " "}))))
+        self.assertIn("Unknown action.", self.text(self.follow(self.post("people", {"action": "explode"}))))
+
+    def test_person_with_measurements_cannot_be_deleted(self):
+        ana = db.create_person(self.conn, "Ana")
+        db.assign(self.conn, [self.add_bp("2026-02-01T06:00:00+00:00")], ana)
+        self.assertNotIn('value="delete"', self.text(self.get("people")))
+        page = self.follow(self.post("people", {"action": "delete", "id": ana}))
+        self.assertIn("cannot be deleted", self.text(page))
+        self.assertIn("Ana", self.people())
+
+    def test_names_are_escaped_everywhere(self):
+        nasty = '<script>alert("x")</script>'
+        person = db.create_person(self.conn, nasty)
+        db.assign(self.conn, [self.add_bp("2026-02-01T06:00:00+00:00")], person)
+        for target in ("people", "?person=all", f"?person={person}", "measurement?id=1", f"people?msg={nasty}", f"?err={nasty}"):
+            html = self.text(self.get(target))
+            self.assertNotIn("<script>alert", html, target)
+            self.assertIn("&lt;script&gt;", html, target)
+
+
+class SettingsPageTests(WebTestCase):
+    def test_settings_lists_devices_mapping_and_status(self):
+        self.add_bp("2026-02-01T06:00:00+00:00")
+        self.status.update(device_notes={"dev-new": "device not found in the Home Assistant device registry"})
+        html = self.text(self.get("settings"))
+        for expected in ("http://ha.invalid:8123", "Connected since 2026-02-03 07:00", "Europe/Sofia",
+                         "Cuff", "Omron blood pressure monitor", "sensor.cuff_systolic", "dev-cuff",
+                         "device not found in the Home Assistant device registry",
+                         "Old scale", "No longer in the app options",
+                         "sensor.cuff_pulse_pressure: derived by the integration",
+                         "      - sensor.cuff_pulse_pressure\n", "      - sensor.cuff_measured_at\n",
+                         'href="purge"', 'href="health.db"', 'href="export.csv?person=all"'):
+            self.assertIn(expected, html)
+        self.assertNotIn(DEFAULT_TOKEN, html)
+        self.assertNotIn("      - sensor.cuff_rssi", html)  # diagnostics hold no health data
+
+    def test_disconnected_status_shows_the_last_error(self):
+        self.status.update(connected=False, last_error="cannot connect: refused", time_zone=None)
+        html = self.text(self.get("settings"))
+        self.assertIn("Not connected", html)
+        self.assertIn("cannot connect: refused", html)
+        self.assertIn("Unknown (showing UTC)", html)
+
+    def test_purge_page_names_the_instance_and_the_entities(self):
+        html = self.text(self.get("purge"))
+        self.assertIn("http://ha.invalid:8123", html)
+        for entity in ("sensor.cuff_systolic", "sensor.cuff_measured_at", "sensor.cuff_pulse_pressure"):
+            self.assertIn(f"<code>{entity}</code>", html)
+        self.assertNotIn("sensor.cuff_rssi", html)
+
+    def test_purge_requires_the_confirmation_box(self):
+        page = self.follow(self.post("purge", {}))
+        self.assertIn("Tick the box to confirm.", self.text(page))
+
+    def test_purge_failure_is_reported(self):
+        page = self.follow(self.post("purge", {"confirm": "yes"}))  # ha.invalid does not resolve
+        self.assertIn("Purge failed: cannot reach Home Assistant", self.text(page))
+        self.assertNotIn(DEFAULT_TOKEN, self.text(page))
+
+
+class PurgeAgainstFakeHaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_purge_calls_recorder_purge_entities(self):
+        fake = FakeHA()
+        await fake.start()
+        self.addAsyncCleanup(fake.stop)
+        case = SettingsPageTests("test_purge_requires_the_confirmation_box")
+        case.ha_url = fake.url
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        response = await asyncio.to_thread(case.post, "purge", {"confirm": "yes"})
+        location = dict(response.headers)["Location"]
+        self.assertIn("msg=Asked+http%3A%2F%2F127.0.0.1", location)
+        self.assertEqual(
+            fake.service_calls,
+            [
+                {
+                    "domain": "recorder",
+                    "service": "purge_entities",
+                    "data": {
+                        "entity_id": ["sensor.cuff_measured_at", "sensor.cuff_pulse_pressure", "sensor.cuff_systolic"],
+                        "keep_days": 0,
+                    },
+                }
+            ],
+        )
+
+
+class HttpServerTests(WebTestCase):
+    def serve(self, **changes):
+        import dataclasses
+
+        app = WebApp(dataclasses.replace(self.config, **changes), self.status)
+        server = make_server(app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop():
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+
+        self.addCleanup(stop)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_pages_over_http_with_relative_links_only(self):
+        self.add_bp("2026-02-01T06:00:00+00:00")
+        base = self.serve()
+        for path in ("/", "/?person=all", "/people", "/settings", "/purge", "/measurement?id=1"):
+            with urllib.request.urlopen(base + path) as response:
+                html = response.read().decode("utf-8")
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+            targets = re.findall(r'(?:href|action|src)="([^"]*)"', html)
+            self.assertTrue(targets, path)
+            for target in targets:
+                # Anything absolute would escape the ingress path prefix.
+                self.assertFalse(target.startswith("/") or "://" in target, f"{path}: {target}")
+        with urllib.request.urlopen(base + "/static/style.css") as response:
+            self.assertIn("text/css", response.headers["Content-Type"])
+        with urllib.request.urlopen(base + "/static/app.js") as response:
+            self.assertIn("javascript", response.headers["Content-Type"])
+        for missing in ("/static/../web.py", "/static/nope.css", "/nope"):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(base + missing)
+            self.assertEqual(caught.exception.code, 404)
+
+    def test_post_redirect_over_http(self):
+        base = self.serve()
+        request = urllib.request.Request(base + "/people", data=urlencode({"action": "create", "name": "Ana"}).encode())
+        with urllib.request.urlopen(request) as response:  # urllib follows the relative redirect
+            self.assertTrue(response.url.startswith(base + "/people?msg="), response.url)
+            self.assertIn("Added Ana.", response.read().decode("utf-8"))
+
+    def test_chunked_form_body(self):
+        import http.client
+
+        base = self.serve()
+        connection = http.client.HTTPConnection(urlsplit(base).netloc, timeout=5)
+        self.addCleanup(connection.close)
+        # A generator body makes http.client send Transfer-Encoding: chunked.
+        connection.request(
+            "POST",
+            "/people",
+            body=(part for part in (b"action=create&na", b"me=Chunky")),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response = connection.getresponse()
+        self.assertEqual(response.status, 303)
+        self.assertEqual([p["name"] for p in db.list_people(self.conn)], ["Chunky"])
+
+    def test_only_allowed_clients_are_served(self):
+        base = self.serve(allowed_clients=frozenset({"172.30.32.2"}))
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(base + "/")
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_wrong_method_and_oversized_form(self):
+        base = self.serve()
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(urllib.request.Request(base + "/settings", data=b"a=1"))
+        self.assertEqual(caught.exception.code, 405)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(urllib.request.Request(base + "/people", data=b"x" * (1024 * 1024 + 1)))
+        self.assertEqual(caught.exception.code, 413)
+
+
+if __name__ == "__main__":
+    unittest.main()

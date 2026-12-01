@@ -1,0 +1,3 @@
+# The build context is this folder. Only app/ and run.sh go into the image.
+tests
+**/__pycache__

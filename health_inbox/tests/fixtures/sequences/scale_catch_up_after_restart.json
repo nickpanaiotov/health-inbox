@@ -1,0 +1,49 @@
+{
+  "description": "Catch-up long after a Home Assistant restart: weight and impedance were restored in the same instant, so the impedance cannot be tied to this weighing and is left out. The reading is uncertain.",
+  "device_kind": "xiaomi_scale",
+  "start": "2026-02-03T06:10:00+00:00",
+  "metrics": {
+    "weight": "sensor.scale_weight",
+    "impedance": "sensor.scale_impedance"
+  },
+  "steps": [
+    {
+      "at": 5000,
+      "snapshot": [
+        {
+          "entity_id": "sensor.scale_weight",
+          "state": "72.4",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:26:40+00:00",
+          "last_updated": "2026-02-03T06:26:40+00:00"
+        },
+        {
+          "entity_id": "sensor.scale_impedance",
+          "state": "498",
+          "attributes": {
+            "unit_of_measurement": "Ω"
+          },
+          "last_changed": "2026-02-03T06:26:40.004000+00:00",
+          "last_updated": "2026-02-03T06:26:40.004000+00:00"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "measured_at": "2026-02-03T06:26:40+00:00",
+      "source_key": "2026-02-03T06:26:40+00:00",
+      "uncertain": true,
+      "primary_num": 72.4,
+      "values": {
+        "weight": [
+          72.4,
+          "kg"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "after": 0,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_weight_non_stabilized",
+        "state": {
+          "$rand": [
+            50,
+            55,
+            2
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "kg",
+          "device_class": "weight",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  },
+  {
+    "after": 1.5,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_weight",
+        "state": {
+          "$rand": [
+            56,
+            59,
+            2
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "kg",
+          "device_class": "weight",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  }
+]

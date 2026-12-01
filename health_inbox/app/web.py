@@ -1,0 +1,708 @@
+"""Web UI: routes and page assembly.
+
+Every page lives at the top level of the app (`./`, `people`, `settings`,
+...), and every link, form action and redirect is relative, so the same
+pages work at `http://localhost:8099/` and behind the ingress path prefix.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import mimetypes
+import os
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Mapping
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
+
+from . import db, present
+from .config import Config
+from .ha import HaError, rest_post
+from .ingest import Status
+from .render import Safe, esc, join, options, render
+
+_LOG = logging.getLogger(__name__)
+
+PAGE_SIZE = 200
+MAX_FORM_BYTES = 1024 * 1024
+_STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+_NAV = (("./", "Measurements"), ("people", "People"), ("settings", "Settings"))
+
+
+@dataclass
+class Request:
+    method: str
+    path: str  # no leading slash, no query string
+    query: dict[str, list[str]] = field(default_factory=dict)
+    form: dict[str, list[str]] = field(default_factory=dict)
+    headers: Mapping[str, str] = field(default_factory=dict)
+
+    def q(self, name: str, default: str = "") -> str:
+        return (self.query.get(name) or [default])[0].strip()
+
+    def f(self, name: str, default: str = "") -> str:
+        return (self.form.get(name) or [default])[0].strip()
+
+
+@dataclass
+class Response:
+    body: bytes = b""
+    status: int = 200
+    content_type: str = "text/html; charset=utf-8"
+    headers: list[tuple[str, str]] = field(default_factory=list)
+
+
+class _NotFound(Exception):
+    pass
+
+
+def _int(text: str) -> int | None:
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass(frozen=True)
+class ViewFilters:
+    """Filters of the measurements table as they appear in the query string."""
+
+    person: str = "unassigned"
+    kind: str = ""
+    date_from: str = ""
+    date_to: str = ""
+
+    @classmethod
+    def from_query(cls, query: Mapping[str, list[str]]) -> "ViewFilters":
+        def first(name: str) -> str:
+            return (query.get(name) or [""])[0].strip()
+
+        person = first("person") or "unassigned"
+        if person not in ("unassigned", "all") and _int(person) is None:
+            person = "unassigned"
+        date_from = first("from") if present.parse_date(first("from")) else ""
+        date_to = first("to") if present.parse_date(first("to")) else ""
+        return cls(person, first("kind"), date_from, date_to)
+
+    def query_string(self, **extra) -> str:
+        pairs = [("person", self.person)]
+        if self.kind:
+            pairs.append(("kind", self.kind))
+        if self.date_from:
+            pairs.append(("from", self.date_from))
+        if self.date_to:
+            pairs.append(("to", self.date_to))
+        pairs += [(key, str(value)) for key, value in extra.items() if value not in (None, "")]
+        return urlencode(pairs)
+
+    def to_db(self, tz) -> db.Filters:
+        since, until = present.day_bounds(
+            present.parse_date(self.date_from), present.parse_date(self.date_to), tz
+        )
+        return db.Filters(person=self.person, kind=self.kind, since=since, until=until)
+
+
+class WebApp:
+    """Request handling, independent of the HTTP server around it."""
+
+    def __init__(self, config: Config, status: Status) -> None:
+        self.config = config
+        self.status = status
+
+    # --- plumbing ---------------------------------------------------------
+
+    def handle(self, request: Request) -> Response:
+        if request.path.startswith("static/"):
+            return self._static(request.path[len("static/") :])
+        routes = {
+            ("GET", ""): self._measurements,
+            ("GET", "measurement"): self._measurement,
+            ("POST", "assign"): self._assign,
+            ("POST", "delete"): self._delete,
+            ("GET", "people"): self._people,
+            ("POST", "people"): self._people_action,
+            ("GET", "settings"): self._settings,
+            ("GET", "purge"): self._purge_confirm,
+            ("POST", "purge"): self._purge,
+            ("GET", "export.csv"): self._export_csv,
+            ("GET", "health.db"): self._export_db,
+        }
+        handler = routes.get((request.method, request.path))
+        if handler is None:
+            known = {path for _, path in routes}
+            if request.path in known:
+                return self._error(HTTPStatus.METHOD_NOT_ALLOWED, "Method not allowed")
+            return self._error(HTTPStatus.NOT_FOUND, "Page not found")
+        if request.method == "POST" and request.headers.get("sec-fetch-site") == "cross-site":
+            return self._error(HTTPStatus.FORBIDDEN, "Cross-site requests are not accepted")
+        conn = db.connect(self.config.db_path)
+        try:
+            return handler(request, conn)
+        except _NotFound:
+            return self._error(HTTPStatus.NOT_FOUND, "Not found")
+        finally:
+            conn.close()
+
+    def _tz(self):
+        return present.zone(self.status.time_zone)
+
+    def _page(self, title: str, content: Safe, request: Request, *, current: str, status: int = 200) -> Response:
+        nav = join(
+            Safe(
+                f'<a href="{esc(href)}"' + (' aria-current="page"' if href == current else "") + f">{esc(label)}</a>"
+            )
+            for href, label in _NAV
+        )
+        flash = Safe("")
+        if request.q("err"):
+            flash = Safe(f'<p class="flash error" role="alert">{esc(request.q("err"))}</p>')
+        elif request.q("msg"):
+            flash = Safe(f'<p class="flash ok" role="status">{esc(request.q("msg"))}</p>')
+        html = render("base.html", title=title, nav=nav, flash=flash, content=content)
+        return Response(html.encode("utf-8"), status=status)
+
+    def _error(self, status: HTTPStatus, message: str) -> Response:
+        content = Safe(f'<h1>{esc(message)}</h1><p><a href="./">Back to measurements</a></p>')
+        html = render("base.html", title=message, nav="", flash="", content=content)
+        return Response(html.encode("utf-8"), status=int(status))
+
+    @staticmethod
+    def _redirect(target: str, *, msg: str = "", err: str = "") -> Response:
+        """Redirect after a POST. `target` is relative, e.g. "people" or "./?a=b"."""
+        extra = urlencode([(k, v) for k, v in (("msg", msg), ("err", err)) if v])
+        if extra:
+            target += ("&" if "?" in target else "?") + extra
+        return Response(status=int(HTTPStatus.SEE_OTHER), headers=[("Location", target)])
+
+    @staticmethod
+    def _back(raw: str) -> str:
+        """Sanitise a "back" value: only the filter query string survives."""
+        query = parse_qs(raw, keep_blank_values=False)
+        page = _int((query.get("page") or [""])[0])
+        return ViewFilters.from_query(query).query_string(page=page if page and page > 1 else None)
+
+    def _static(self, name: str) -> Response:
+        if not name or "/" in name or "\\" in name or name.startswith("."):
+            return self._error(HTTPStatus.NOT_FOUND, "Not found")
+        try:
+            with open(os.path.join(_STATIC_DIR, name), "rb") as fh:
+                body = fh.read()
+        except OSError:
+            return self._error(HTTPStatus.NOT_FOUND, "Not found")
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        return Response(body, content_type=ctype, headers=[("Cache-Control", "max-age=300")])
+
+    # --- measurements -----------------------------------------------------
+
+    def _person_choices(self, conn, *, archived: bool) -> list[tuple[str, str]]:
+        return [
+            (str(p["id"]), p["name"] + (" (archived)" if p["archived"] else ""))
+            for p in db.list_people(conn, include_archived=archived)
+        ]
+
+    def _assign_select(self, active: list[tuple[str, str]], measurement: db.Measurement) -> Safe:
+        """Options for the per-row person select of one measurement."""
+        current = "" if measurement.person_id is None else str(measurement.person_id)
+        choices = [("", "Unassigned"), *active]
+        head = Safe("")
+        if current and current not in {value for value, _ in active}:
+            # Assigned to an archived person: show it, but it cannot be picked.
+            head = Safe(
+                f'<option value="" selected disabled>{esc(measurement.person_name)} (archived)</option>'
+            )
+            current = None
+        return Safe(head + options(choices, current))
+
+    def _measurements(self, request: Request, conn) -> Response:
+        filters = ViewFilters.from_query(request.query)
+        page = max(1, _int(request.q("page")) or 1)
+        tz = self._tz()
+        db_filters = filters.to_db(tz)
+        total = db.count_measurements(conn, db_filters)
+        pages = max(1, -(-total // PAGE_SIZE))
+        page = min(page, pages)
+        offset = (page - 1) * PAGE_SIZE
+        measurements = db.list_measurements(conn, db_filters, limit=PAGE_SIZE, offset=offset)
+
+        back = filters.query_string(page=page if page > 1 else None)
+        active = self._person_choices(conn, archived=False)
+        rows = join(
+            render(
+                "measurement_row.html",
+                id=m.id,
+                back=back,
+                back_q=quote(back, safe=""),
+                measured_at=present.local_time(m.measured_at, tz),
+                kind=present.kind_label(m.kind),
+                device=m.device_name,
+                summary=present.summary(m),
+                person_options=self._assign_select(active, m),
+            )
+            for m in measurements
+        )
+        if not measurements:
+            rows = Safe('<tr><td colspan="6" class="empty">No measurements match these filters.</td></tr>')
+
+        kinds = sorted(set(db.list_kinds(conn)) | set(present.KIND_LABELS))
+        if total:
+            count_text = f"Showing {offset + 1}–{offset + len(measurements)} of {total}"
+        else:
+            count_text = "Nothing to show"
+        pager = Safe("")
+        if pages > 1:
+            links = []
+            if page > 1:
+                newer = filters.query_string(page=page - 1 if page > 2 else None)
+                links.append(Safe(f'<a href="./?{esc(newer)}">← Newer</a>'))
+            links.append(Safe(f"<span>Page {page} of {pages}</span>"))
+            if page < pages:
+                links.append(Safe(f'<a href="./?{esc(filters.query_string(page=page + 1))}">Older →</a>'))
+            pager = Safe(f'<nav class="pager" aria-label="Pages">{join(links)}</nav>')
+
+        content = render(
+            "measurements.html",
+            person_options=options(
+                [("unassigned", "Unassigned"), ("all", "Everyone"), *self._person_choices(conn, archived=True)],
+                filters.person,
+            ),
+            kind_options=options([("", "All kinds"), *((k, present.kind_label(k)) for k in kinds)], filters.kind),
+            date_from=filters.date_from,
+            date_to=filters.date_to,
+            back=back,
+            assign_options=Safe(
+                '<option value="" selected disabled>Choose…</option>'
+                + options([*active, ("none", "Unassigned")])
+            ),
+            count_text=count_text,
+            rows=rows,
+            pager=pager,
+            export_query=filters.query_string(),
+        )
+        return self._page("Measurements", content, request, current="./")
+
+    def _measurement(self, request: Request, conn) -> Response:
+        measurement = db.get_measurement(conn, _int(request.q("id")) or 0)
+        if measurement is None:
+            raise _NotFound
+        tz = self._tz()
+        back = self._back(request.q("back"))
+        value_rows = join(
+            Safe(
+                f"<tr><th scope=\"row\">{esc(present.metric_label(metric))}</th>"
+                f"<td>{esc(present.value_text(measurement.values[metric]))}</td></tr>"
+            )
+            for metric in present.sort_metrics(measurement.values)
+        )
+        derived = present.derived(measurement)
+        derived_block = Safe("")
+        if derived:
+            derived_rows = join(
+                Safe(f'<tr><th scope="row">{esc(label)}</th><td>{esc(text)}</td></tr>')
+                for label, text in derived
+            )
+            derived_block = Safe(
+                "<h2>Derived figures</h2>"
+                '<p class="hint">Derived: computed from the stored values each time this page is shown. Not stored.</p>'
+                f'<table class="facts">{derived_rows}</table>'
+            )
+        self_q = f"id={measurement.id}&back={quote(back, safe='')}"
+        if request.q("confirm") == "delete":
+            delete_block = render(
+                "delete_confirm.html", id=measurement.id, back=back, cancel_q=self_q
+            )
+        else:
+            delete_block = Safe(
+                f'<p><a class="danger-link" href="measurement?{esc(self_q)}&amp;confirm=delete">Delete this measurement…</a></p>'
+            )
+        content = render(
+            "measurement.html",
+            back=back,
+            heading=f"{present.kind_label(measurement.kind)} · {present.local_time(measurement.measured_at, tz)}",
+            summary=present.summary(measurement),
+            measured_at=present.local_time_seconds(measurement.measured_at, tz),
+            time_zone=str(tz),
+            device=measurement.device_name,
+            ingested_at=present.local_time_seconds(measurement.ingested_at, tz),
+            assigned_at=present.local_time_seconds(measurement.assigned_at, tz) if measurement.assigned_at else "—",
+            id=measurement.id,
+            person_options=self._assign_select(self._person_choices(conn, archived=False), measurement),
+            value_rows=value_rows,
+            derived_block=derived_block,
+            delete_block=delete_block,
+        )
+        return self._page("Measurement", content, request, current="")
+
+    def _assign(self, request: Request, conn) -> Response:
+        # Assigning from the detail page returns there, otherwise to the table.
+        back = self._back(request.f("back"))
+        detail_id = _int(request.f("detail"))
+        if detail_id is not None:
+            target = f"measurement?id={detail_id}&back={quote(back, safe='')}"
+        else:
+            target = "./?" + back
+        ids = [i for i in (_int(raw) for raw in request.form.get("ids", [])) if i is not None]
+        if "person_id" not in request.form:
+            return self._redirect(target, err="Choose a person first.")
+        choice = request.f("person_id")
+        person_id = None if choice in ("", "none") else _int(choice)
+        if choice not in ("", "none") and person_id is None:
+            return self._redirect(target, err="Choose a person first.")
+        if not ids:
+            return self._redirect(target, err="Select at least one measurement first.")
+        try:
+            changed = db.assign(conn, ids, person_id)
+        except db.DbError as err:
+            return self._redirect(target, err=str(err))
+        noun = "measurement" if changed == 1 else "measurements"
+        if person_id is None:
+            return self._redirect(target, msg=f"Unassigned {changed} {noun}.")
+        name = db.get_person(conn, person_id)["name"]
+        return self._redirect(target, msg=f"Assigned {changed} {noun} to {name}.")
+
+    def _delete(self, request: Request, conn) -> Response:
+        target = "./?" + self._back(request.f("back"))
+        if db.delete_measurement(conn, _int(request.f("id")) or 0):
+            return self._redirect(target, msg="Measurement deleted.")
+        return self._redirect(target, err="That measurement no longer exists.")
+
+    # --- people -----------------------------------------------------------
+
+    def _people(self, request: Request, conn) -> Response:
+        people = db.list_people(conn)
+        rows = join(
+            render(
+                "person_row.html",
+                id=p["id"],
+                name=p["name"],
+                measurements=p["measurements"],
+                view_q=urlencode({"person": p["id"]}),
+                state="Archived" if p["archived"] else "Active",
+                row_class="archived" if p["archived"] else "",
+                archive_action="unarchive" if p["archived"] else "archive",
+                archive_label="Restore" if p["archived"] else "Archive",
+                delete_button=Safe(
+                    '<button type="submit" name="action" value="delete" class="danger">Delete</button>'
+                    if p["measurements"] == 0
+                    else ""
+                ),
+            )
+            for p in people
+        )
+        if not people:
+            rows = Safe('<tr><td colspan="4" class="empty">No people yet. Add the first one above.</td></tr>')
+        return self._page("People", render("people.html", rows=rows), request, current="people")
+
+    def _people_action(self, request: Request, conn) -> Response:
+        action = request.f("action")
+        person_id = _int(request.f("id")) or 0
+        try:
+            if action == "create":
+                db.create_person(conn, request.f("name"))
+                message = f"Added {' '.join(request.f('name').split())}."
+            elif action == "rename":
+                db.rename_person(conn, person_id, request.f("name"))
+                message = "Name changed."
+            elif action in ("archive", "unarchive"):
+                db.set_person_archived(conn, person_id, action == "archive")
+                message = "Person archived." if action == "archive" else "Person restored."
+            elif action == "delete":
+                db.delete_person(conn, person_id)
+                message = "Person deleted."
+            else:
+                return self._redirect("people", err="Unknown action.")
+        except db.DbError as err:
+            return self._redirect("people", err=str(err))
+        return self._redirect("people", msg=message)
+
+    # --- settings ---------------------------------------------------------
+
+    def _watched_entities(self, conn) -> list[str]:
+        """Entities that hold health values for the configured devices."""
+        watched = {d.ha_device_id for d in self.config.devices}
+        entities: set[str] = set()
+        for row in db.list_devices(conn):
+            if row["ha_device_id"] in watched:
+                config = json.loads(row["config"])
+                entities.update((config.get("metrics") or {}).values())
+                entities.update(config.get("related") or [])
+        return sorted(entities)
+
+    def _settings(self, request: Request, conn) -> Response:
+        status = self.status.snapshot()
+        tz = self._tz()
+        rows = {row["ha_device_id"]: row for row in db.list_devices(conn)}
+        blocks = []
+        for device in self.config.devices:
+            row = rows.pop(device.ha_device_id, None)
+            config = json.loads(row["config"]) if row else {}
+            note = status["device_notes"].get(device.ha_device_id, "")
+            if row is None and not note:
+                note = "Not resolved yet: waiting for a connection to Home Assistant."
+            metrics = config.get("metrics") or {}
+            mapping_rows = join(
+                Safe(f'<tr><th scope="row">{esc(present.metric_label(metric))}</th><td><code>{esc(entity)}</code></td></tr>')
+                for metric, entity in (
+                    (metric, metrics[metric]) for metric in present.sort_metrics(metrics)
+                )
+            )
+            other = [
+                *(f"{entity}: {reason}" for entity, reason in sorted((config.get("ignored") or {}).items())),
+                *(f"{entity}: not mapped" for entity in config.get("unmapped") or []),
+            ]
+            blocks.append(
+                render(
+                    "device_block.html",
+                    name=row["name"] if row else (device.name or device.ha_device_id),
+                    kind=present.DEVICE_KIND_LABELS.get(device.kind, device.kind),
+                    ha_device_id=device.ha_device_id,
+                    last_ingested=present.local_time(row["last_ingested_at"], tz) if row and row["last_ingested_at"] else "Never",
+                    measurements=row["measurements"] if row else 0,
+                    note=Safe(f'<p class="flash error">{esc(note)}</p>') if note else "",
+                    mapping_rows=mapping_rows or Safe('<tr><td colspan="2" class="empty">No entities mapped.</td></tr>'),
+                    other=Safe(
+                        "<details><summary>Entities not ingested</summary><ul>"
+                        + join(Safe(f"<li><code>{esc(line)}</code></li>") for line in other)
+                        + "</ul></details>"
+                    )
+                    if other
+                    else "",
+                )
+            )
+        for row in rows.values():
+            blocks.append(
+                render(
+                    "device_block.html",
+                    name=row["name"],
+                    kind=present.DEVICE_KIND_LABELS.get(row["kind"], row["kind"]),
+                    ha_device_id=row["ha_device_id"] or "",
+                    last_ingested=present.local_time(row["last_ingested_at"], tz) if row["last_ingested_at"] else "Never",
+                    measurements=row["measurements"],
+                    note=Safe('<p class="hint">No longer in the app options. Its measurements are kept.</p>'),
+                    mapping_rows=Safe('<tr><td colspan="2" class="empty">Not watched.</td></tr>'),
+                    other="",
+                )
+            )
+        if not blocks:
+            blocks = [
+                Safe(
+                    '<p class="empty">No devices configured. Add them under <code>devices</code> '
+                    "in the app configuration, then restart the app.</p>"
+                )
+            ]
+
+        if status["connected"]:
+            connection = f"Connected since {present.local_time(status['since'], tz)}"
+        else:
+            connection = "Not connected"
+        entities = self._watched_entities(conn)
+        exclude = "recorder:\n  exclude:\n    entities:\n" + "".join(f"      - {e}\n" for e in entities)
+        content = render(
+            "settings.html",
+            ha_url=self.config.ha_display_url,
+            connection=connection,
+            connection_class="ok" if status["connected"] else "error",
+            last_error=Safe(f"<dt>Last error</dt><dd>{esc(status['last_error'])}</dd>") if status["last_error"] else "",
+            ha_version=status["ha_version"] or "—",
+            time_zone=status["time_zone"] or "Unknown (showing UTC)",
+            devices=join(blocks),
+            entity_count=len(entities),
+            exclude_block=Safe(f"<pre>{esc(exclude)}</pre>") if entities else Safe('<p class="empty">No entities resolved yet.</p>'),
+            purge_block=Safe('<p><a class="button-link danger" href="purge">Purge HA history…</a></p>')
+            if entities
+            else Safe('<p class="empty">Nothing to purge until a device is resolved.</p>'),
+        )
+        return self._page("Settings", content, request, current="settings")
+
+    def _purge_confirm(self, request: Request, conn) -> Response:
+        entities = self._watched_entities(conn)
+        if not entities:
+            return self._redirect("settings", err="No watched entities are resolved yet.")
+        content = render(
+            "purge.html",
+            ha_url=self.config.ha_display_url,
+            count=len(entities),
+            entities=join(Safe(f"<li><code>{esc(e)}</code></li>") for e in entities),
+        )
+        return self._page("Purge HA history", content, request, current="")
+
+    def _purge(self, request: Request, conn) -> Response:
+        entities = self._watched_entities(conn)
+        if not entities:
+            return self._redirect("settings", err="No watched entities are resolved yet.")
+        if request.f("confirm") != "yes":
+            return self._redirect("purge", err="Tick the box to confirm.")
+        try:
+            rest_post(
+                self.config.rest_url("services/recorder/purge_entities"),
+                self.config.ha_token,
+                {"entity_id": entities, "keep_days": 0},
+            )
+        except HaError as err:
+            _LOG.error("Purge of HA history failed: %s", err)
+            return self._redirect("settings", err=f"Purge failed: {err}")
+        _LOG.info("Asked %s to purge history of %d entities", self.config.ha_display_url, len(entities))
+        return self._redirect(
+            "settings",
+            msg=f"Asked {self.config.ha_display_url} to purge the history of {len(entities)} entities. "
+            "Home Assistant does this in the background.",
+        )
+
+    # --- export -----------------------------------------------------------
+
+    def _export_csv(self, request: Request, conn) -> Response:
+        filters = ViewFilters.from_query(request.query)
+        tz = self._tz()
+        measurements = db.list_measurements(conn, filters.to_db(tz))
+        metrics = present.sort_metrics({metric for m in measurements for metric in m.values})
+        with_unit = {
+            metric for m in measurements for metric, value in m.values.items() if value.unit
+        }
+        header = ["id", "measured_at_utc", "measured_at_local", "kind", "device", "person"]
+        for metric in metrics:
+            header.append(metric)
+            if metric in with_unit:
+                header.append(f"{metric}_unit")
+        out = io.StringIO(newline="")
+        writer = csv.writer(out)
+        writer.writerow(header)
+        for m in measurements:
+            row = [
+                m.id,
+                m.measured_at,
+                present.local_time_seconds(m.measured_at, tz),
+                m.kind,
+                m.device_name,
+                m.person_name or "",
+            ]
+            for metric in metrics:
+                value = m.values.get(metric)
+                if value is None:
+                    cell = ""
+                elif value.num is not None:
+                    cell = present.number(value.num, max_decimals=6)
+                else:
+                    cell = value.text or ""
+                row.append(cell)
+                if metric in with_unit:
+                    row.append(value.unit or "" if value else "")
+            writer.writerow(row)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        # A BOM makes spreadsheet apps read the file as UTF-8.
+        return Response(
+            ("﻿" + out.getvalue()).encode("utf-8"),
+            content_type="text/csv; charset=utf-8",
+            headers=[("Content-Disposition", f'attachment; filename="health-inbox-{stamp}.csv"')],
+        )
+
+    def _export_db(self, request: Request, conn) -> Response:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "health.db")
+            db.snapshot(conn, path)
+            with open(path, "rb") as fh:
+                body = fh.read()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        return Response(
+            body,
+            content_type="application/vnd.sqlite3",
+            headers=[("Content-Disposition", f'attachment; filename="health-{stamp}.db"')],
+        )
+
+
+class _Handler(BaseHTTPRequestHandler):
+    app: WebApp
+    server_version = "HealthInbox"
+    sys_version = ""
+    # Seconds a client may stay silent before its connection is dropped.
+    timeout = 30
+
+    def _serve(self, method: str) -> None:
+        allowed = self.app.config.allowed_clients
+        if allowed and self.client_address[0] not in allowed:
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        parts = urlsplit(self.path)
+        form: dict[str, list[str]] = {}
+        if method == "POST":
+            try:
+                body = self._read_body()
+            except ValueError:
+                self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        request = Request(
+            method="GET" if method == "HEAD" else method,
+            path=parts.path.lstrip("/"),
+            query=parse_qs(parts.query, keep_blank_values=True),
+            form=form,
+            headers={key.lower(): value for key, value in self.headers.items()},
+        )
+        try:
+            response = self.app.handle(request)
+        except Exception:  # noqa: BLE001
+            _LOG.exception("Error while handling %s /%s", method, request.path)
+            response = self.app._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong")
+        self.send_response(response.status)
+        self.send_header("Content-Type", response.content_type)
+        self.send_header("Content-Length", str(len(response.body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; form-action 'self'; base-uri 'none'")
+        if not any(name.lower() == "cache-control" for name, _ in response.headers):
+            # Pages and exports hold health data: keep them out of caches.
+            self.send_header("Cache-Control", "no-store")
+        for name, value in response.headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(response.body)
+
+    def _read_body(self) -> bytes:
+        """Read a form body, sent with Content-Length or chunked.
+
+        Raises ValueError when it is larger than MAX_FORM_BYTES.
+        """
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            body = b""
+            while True:
+                size = int(self.rfile.readline(64).split(b";", 1)[0].strip() or b"0", 16)
+                if size == 0:
+                    # Trailer lines, if any, end with an empty line.
+                    while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                        pass
+                    return body
+                if len(body) + size > MAX_FORM_BYTES:
+                    raise ValueError("form too large")
+                body += self.rfile.read(size)
+                self.rfile.readline(8)  # the CRLF after each chunk
+        length = _int(self.headers.get("Content-Length") or "") or 0
+        if length > MAX_FORM_BYTES:
+            raise ValueError("form too large")
+        return self.rfile.read(length)
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._serve("GET")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._serve("HEAD")
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._serve("POST")
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        # Paths only, at debug level: query strings can carry names.
+        _LOG.debug("%s %s", self.command, urlsplit(self.path).path)
+
+
+def make_server(app: WebApp) -> ThreadingHTTPServer:
+    handler = type("Handler", (_Handler,), {"app": app})
+    server = ThreadingHTTPServer((app.config.host, app.config.port), handler)
+    server.daemon_threads = True
+    return server

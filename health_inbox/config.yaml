@@ -1,0 +1,41 @@
+name: Health Inbox
+version: "0.1.0"
+slug: health_inbox
+description: >-
+  Takes health measurements out of Home Assistant, keeps them in its own
+  database and lets you assign each one to a household member.
+url: https://github.com/nickpanaiotov/health-inbox
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+
+# The UI is only reachable through Home Assistant, which handles login.
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:heart-pulse
+panel_title: Health
+
+# WebSocket and REST access to Home Assistant with SUPERVISOR_TOKEN.
+homeassistant_api: true
+
+# /data/health.db is part of Home Assistant backups. Stopping the app for the
+# backup guarantees the copy is a consistent database file.
+backup: cold
+
+options:
+  devices: []
+  entity_overrides: []
+  log_level: info
+schema:
+  devices:
+    - device_id: str
+      kind: list(omron_bp|xiaomi_scale|temperature)
+      name: str?
+  entity_overrides:
+    - entity_id: str
+      metric: str
+      device_id: str?
+  log_level: list(debug|info|warning|error)
