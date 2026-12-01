@@ -114,10 +114,25 @@ they drop out of the logbook and history views.
 
 On **Settings**, choose **Purge HA history**. The page shows which Home
 Assistant instance it will act on and which entities, and asks you to
-confirm. It calls `recorder.purge_entities` with `keep_days: 0`.
+confirm. It removes both things Home Assistant keeps about them:
 
-Do step 1 first. Otherwise Home Assistant starts a new history with the next
-reading.
+- **The state history**, with `recorder.purge_entities` and `keep_days: 0`.
+  Home Assistant does this in the background.
+- **The long-term statistics**: an hourly minimum, mean and maximum per
+  sensor. A history purge alone leaves these behind, and Home Assistant
+  never deletes them by itself. With a few readings a day they are close to
+  a list of your measurements, and the History view falls back to them once
+  the state history is gone.
+
+The result line says how many sensors had statistics removed. If Home
+Assistant was busy and did not finish in time, it says so; run the purge
+again a minute later.
+
+Do step 1 first. Otherwise Home Assistant starts a new history, and new
+statistics, with the next reading.
+
+Before version 0.4.1 the purge removed the state history only. If you ran it
+then, run it once more.
 
 ### What stays in Home Assistant
 

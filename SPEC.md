@@ -2,7 +2,7 @@
 
 This file is the working context for building **Health Inbox**, a Home Assistant app (formerly "add-on") that takes health measurements out of Home Assistant, stores them in its own SQLite database, and lets a person assign each measurement to a household member through a web UI.
 
-Read the whole file before writing code. It describes the app as built (version 0.4.0). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
+Read the whole file before writing code. It describes the app as built (version 0.4.1). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
 
 ## Ground rules
 
@@ -226,7 +226,7 @@ On every connection the app reads the device registry, the entity registry and a
 Goal: HA keeps no history of these values; the app holds the only long-term copy.
 
 1. **Recorder exclusion** (manual, documented in `health_inbox/DOCS.md`): add the watched entities to `recorder: exclude:` in `configuration.yaml`, then restart HA. HA stops writing their history and they drop out of the logbook and history views. The Settings page prints the exact YAML for the watched devices. The list holds the mapped entities and the `related` ones (derived sensors, non-stabilized weight), since those carry the same health values. Diagnostic entities are left out.
-2. **Purge existing history:** the Settings page offers a "Purge HA history" action that calls `recorder.purge_entities` for the same list of entities (`keep_days: 0`), through the HA REST API. A confirmation page names the HA instance, from the configured URL, and the entities, and the request needs a ticked confirmation box.
+2. **Purge existing history:** the Settings page offers a "Purge HA history" action for the same list of entities. It removes both stores HA keeps: the state history, with `recorder.purge_entities` (`keep_days: 0`) through the REST API, and the statistics, with the WebSocket command `recorder/clear_statistics` for the sensors in the list. The first draft had only the history purge. That turned out not to meet the goal: HA keeps long-term statistics (an hourly minimum, mean and maximum per sensor) apart from the state history, a history purge does not touch them, HA never deletes them by itself, and the History view falls back to them once the state history is gone. Statistics are cleared first, because HA waits only 10 s for its recorder and the history purge would keep it busy. The result says how many sensors had statistics before and whether any are left; a failure of either part is reported. A confirmation page names the HA instance, from the configured URL, and the entities, and the request needs a ticked confirmation box.
 3. **What remains in HA, by design:** each sensor's current state while HA runs, which HA restores after a restart. That is one value per sensor, not a history, and the integrations need it.
 4. hass-omron's measurement sensors restore their last value after an HA restart from HA's restore-state store, which does not depend on the recorder. So after a restart catch-up sees the previous reading again and the cuff's timestamp dedupes it. **Verify** this on the real system with the entities excluded from the recorder. If the sensors show `unknown` instead, that is harmless too: catch-up ignores unknown states, and the next reading is stored.
 
@@ -283,15 +283,15 @@ Development happens on the owner's machine (Apple Silicon Mac). The code must no
 - **Database** (`test_db.py`): migrations from empty and from version 1, the dedupe constraint, the ingest cursor, watching and unwatching, sensors set by hand, people rules, assignment and filters.
 - **WebSocket** (`test_ws.py`): the client against the module's own server, including large messages, fragments, pings and lost connections.
 - **End-to-end ingestion** (`test_ingest.py`) against the fake HA: catch-up, a live cuff reading, reconnect without duplicates, a deleted measurement staying deleted, the scale with and without impedance, a restored scale value after an HA restart, a thermometer staying uncollected, a rejected token, sensors set by hand, a registry change, the published device list with each device's sensors, and a device watched and unwatched while running.
-- **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, the Sensors page and its saving rules, relative links only, HTML escaping, the CSV and database exports, and the purge call against the fake HA.
+- **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, the Sensors page and its saving rules, relative links only, HTML escaping, the CSV and database exports, and the purge against the fake HA, covering both the history and the statistics.
 
-The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/ws.py`. It serves authentication, `subscribe_events`, `get_states`, `get_config`, the registry lists, `ping` and `POST /api/services/…`, and writes states the way HA does: a repeated identical state fires no event.
+The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/ws.py`. It serves authentication, `subscribe_events`, `get_states`, `get_config`, the registry lists, `ping`, reading and clearing recorder statistics, and `POST /api/services/…`, and writes states the way HA does: a repeated identical state fires no event.
 
 **The fixtures are not recordings.** The registry, states, scenarios and sequences were written by hand from the source of hass-omron and the core Xiaomi BLE integration, with invented values. Sequences captured from the real devices would be better evidence; any such capture must have its values replaced before it becomes a fixture.
 
 ## Build order and status
 
-The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to 10 came out of the first real install and are in versions 0.2.0 to 0.4.0.
+The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to 11 came out of the first real install and are in versions 0.2.0 to 0.4.1.
 
 1. **Skeleton:** app manifest, container, ingress page in the HA sidebar.
 2. **Database and people:** schema, migrations, people CRUD page.
@@ -303,12 +303,11 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 8. **Device picker:** the Devices page, kind detection, generic kinds, and the watch list in the database instead of the options.
 9. **Sensors by hand:** a Sensors page per device with a menu per sensor, replacing the last free-text option.
 10. **Temperature removed:** the kind, its grouping rule and its fixtures. Stored temperature measurements are kept.
+11. **Statistics purged too:** "Purge HA history" also clears HA's long-term statistics (0.4.1).
 
-Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is not confirmed yet.** On the real system the app is installed, its pages work behind ingress, and the real cuff and scale are detected and watched. Still open there:
+Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Still open on the real system:
 
-- Every metric of the real cuff and scale mapped on their Sensors pages.
-- A real cuff reading arriving complete within the 2 s settle window, and a real weighing, both showing up in the table.
-- The recorder exclusion and "Purge HA history" against the real recorder.
+- "Purge HA history" removing the long-term statistics from the real recorder. The command was taken from HA's source and tested against the fake only.
 - hass-omron's behaviour after an HA restart with its entities excluded from the recorder.
 
 ## Later (not part of this build)
