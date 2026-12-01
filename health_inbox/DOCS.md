@@ -64,6 +64,26 @@ Metrics: `measured_at`, `systolic`, `diastolic`, `pulse`, `irregular_pulse`,
 `impedance` (scale); `temperature`. Add `device_id` to an override when the
 entity does not belong to a watched device.
 
+### 4. More devices, and other brands
+
+To add another device of a supported kind, add one more entry under
+`devices` and restart the app.
+
+A device from a different integration that measures the same thing can often
+use an existing kind. Pick the closest `kind` and, if Settings shows entities
+missing, map them with `entity_overrides`. This works when the device behaves
+the way the kind expects:
+
+| Kind | Expects |
+|---|---|
+| `omron_bp` | A timestamp entity that changes with every reading (`measured_at`), plus `systolic` and `diastolic`. Pulse and the flags are optional. |
+| `xiaomi_scale` | A `weight` entity that changes once per weighing. Optionally an `impedance` entity that follows within 15 seconds. |
+| `temperature` | One `temperature` entity whose every change is a reading. |
+
+A device that fits none of these needs a new kind in the app's code. The
+steps are in the repository's README, under "Adding devices and new kinds of
+source".
+
 ## Removing the data from Home Assistant
 
 The goal is that Home Assistant keeps no history of these values.

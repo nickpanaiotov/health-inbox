@@ -125,6 +125,65 @@ make image
 `make run-image` runs it against the fake (start the fake with
 `--host 0.0.0.0` first; see the Makefile).
 
+## Adding devices and new kinds of source
+
+**Another device of a kind the app knows** needs no code. Add it under
+`devices` in the app options with its Home Assistant device ID and kind. The
+app maps its entities at the next start and shows the result on the Settings
+page.
+
+**A device from another integration that measures the same thing** (another
+brand of scale, say) can usually reuse an existing kind. If the automatic
+mapping misses its entities, `entity_overrides` forces each entity to a
+metric. This works when the kind's grouping rule fits the device; the table
+in [`DOCS.md`](health_inbox/DOCS.md) says what each kind expects.
+
+**A new kind of source** (a glucose meter, an oximeter) is a code change.
+All paths are inside `health_inbox/`.
+
+1. **Declare the kind.** Add its name to `KINDS` in `app/config.py` and to
+   the `kind` list under `schema` in `config.yaml`. Mention it in
+   `translations/en.yaml` and in the tables in `DOCS.md`.
+2. **Map entities to metrics.** In `app/sources.py`, add `_Rule` entries
+   like `_OMRON_RULES`. Each one says how to recognise the entity for one
+   metric: by translation key, by a fragment of the unique ID, or by the end
+   of the entity ID. Use them for the new kind in `resolve_mapping`, and
+   list the metrics the kind cannot work without in `REQUIRED_METRICS`. Take
+   the keys from the integration's source instead of guessing entity IDs.
+   Entities that are not ingested but hold the same health values, such as
+   derived sensors, go into the mapping's `related` list, which puts them in
+   the recorder exclusion and the purge.
+3. **Write the grouping rule.** Still in `app/sources.py`, add a `Grouper`
+   subclass and register it in `GROUPERS`. Its `kind` attribute is the
+   measurement kind that gets stored, such as `blood_pressure`. `on_state`
+   receives each state change of a mapped entity and returns the readings
+   that are complete. `catch_up` receives the current states after the app
+   connects. A rule that has to wait, for a second entity or for values to
+   settle, also implements `flush` and `next_deadline`.
+   `TemperatureGrouper` is the smallest example.
+4. **Choose the dedupe key** in that grouper. Use the device's own
+   timestamp as `source_key` if it has one. Otherwise use the triggering
+   entity's `last_changed`, set `primary_num` to the main value, and mark a
+   reading `uncertain` when it comes from catch-up or out of an
+   unknown/unavailable state. The database layer then skips a value Home
+   Assistant merely restored.
+5. **Add labels and a summary.** In `app/present.py`, add the kind to
+   `KIND_LABELS` and `DEVICE_KIND_LABELS`, its metrics to `METRIC_LABELS`,
+   and a branch to `summary()`. Without that branch the table still works
+   and lists the raw values. Figures computed from stored values go into
+   `derived()`, never into the database.
+6. **Add tests.** Put state-change sequences into
+   `tests/fixtures/sequences`; `test_sources.py` runs every file in that
+   folder. A file names the device kind and its metric-to-entity mapping,
+   lists timed steps (an `event`, a `snapshot` for catch-up, or a `flush`),
+   and gives the readings expected. To see the device in `make run`, add it
+   to the fake's `registry.json`, `states.json` and `options.json`, and give
+   it a scenario in `tests/fixtures/scenarios`. Use invented values only.
+
+Nothing else changes. The database stores any metric without a schema
+change, and the kind filter, the detail page, the CSV export, the recorder
+list and the purge pick the new kind up on their own.
+
 ## What was checked, and what still needs the real system
 
 Checked against the current developer docs and upstream source (December 2026):
