@@ -17,7 +17,15 @@ and purge their history, is in [`health_inbox/DOCS.md`](health_inbox/DOCS.md).
 
 **As a custom repository:** in Home Assistant go to **Settings → Apps → App
 store**, open the menu, choose **Repositories**, and add this repository's
-URL. Then install **Health Inbox**.
+URL. Then install **Health Inbox**. The repository has to be public.
+
+The repository must use Git's SHA-1 object format. Home Assistant can
+install from a SHA-256 repository but cannot update from it: "Check for
+updates" then reports no updates, and the Supervisor log shows
+`BadName: Ref '…' did not resolve to an object`. This repository was
+recreated as SHA-1 for that reason, with the same history under new commit
+hashes. GitHub fixes the format when a repository is created
+(`hash_algorithm` in its API) and cannot change it afterwards.
 
 **From the local folder during development:** copy the `health_inbox/`
 folder into `/local_apps` on the Home Assistant machine (Samba or SSH app),
@@ -222,6 +230,10 @@ Checked against the current developer docs and upstream source (December 2026):
   recorder, and catch-up dedupes that by the cuff's timestamp.
 - **Xiaomi BLE.** Stabilized weight (`mass_kg`), non-stabilized weight
   (diagnostic, ignored) and impedance keys.
+- **Repository updates.** The Supervisor's clone and update steps
+  (GitPython 3.2.1) were replayed against this repository: a clone at 0.1.0
+  updates to 0.2.0. The same steps fail on a SHA-256 repository, which is
+  what the first repository was.
 - **The image** builds and the app runs in it with a simulated Supervisor:
   options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, and the
   ingress source address.
