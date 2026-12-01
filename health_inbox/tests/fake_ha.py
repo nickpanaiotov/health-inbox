@@ -2,7 +2,8 @@
 
 It speaks the parts of the WebSocket and REST APIs that Health Inbox uses:
 authentication, `subscribe_events`, `get_states`, `get_config`, the device
-and entity registry lists, `ping`, and `POST /api/services/...`.
+and entity registry lists, `ping`, reading and clearing recorder statistics,
+and `POST /api/services/...`.
 
 Run it as a development target (it replays the scenarios in
 `fixtures/scenarios` for the cuff and the scale in a loop, with fresh
@@ -56,6 +57,13 @@ class FakeHA:
         self.entities: list[dict] = registry.get("entities", [])
         self.states: dict[str, dict] = {}
         self.service_calls: list[dict] = []
+        # Long-term statistics by statistic id, which for a sensor is its
+        # entity id. Filled below for every sensor with a numeric state.
+        self.statistics: dict[str, list[dict]] = {}
+        # The id lists of every clear-statistics command received.
+        self.statistics_cleared: list[list[str]] = []
+        # Commands to answer with an error, to test failure handling.
+        self.fail_commands: set[str] = set()
         self.connections = 0
         self._clients: dict[ws.WebSocket, dict[int, str]] = {}
         self._server: asyncio.Server | None = None
@@ -67,6 +75,12 @@ class FakeHA:
             state.setdefault("last_updated", state["last_changed"])
             state.setdefault("last_reported", state["last_updated"])
             self.states[state["entity_id"]] = state
+            try:
+                mean = float(state["state"])
+            except ValueError:
+                continue
+            if state["entity_id"].startswith("sensor.") and state["attributes"].get("unit_of_measurement"):
+                self.statistics[state["entity_id"]] = [{"start": 1767225600000, "mean": mean, "min": mean, "max": mean}]
 
     # --- lifecycle --------------------------------------------------------
 
@@ -187,6 +201,13 @@ class FakeHA:
         result = None
         if command == "ping":
             return {"id": message_id, "type": "pong"}
+        if command in self.fail_commands:
+            return {
+                "id": message_id,
+                "type": "result",
+                "success": False,
+                "error": {"code": "timeout", "message": f"{command.split('/')[-1]} timed out"},
+            }
         if command == "subscribe_events":
             self._clients[client][message_id] = message.get("event_type")
         elif command == "get_states":
@@ -197,6 +218,16 @@ class FakeHA:
             result = self.devices
         elif command == "config/entity_registry/list":
             result = self.entities
+        elif command == "recorder/statistics_during_period":
+            result = {
+                statistic_id: self.statistics[statistic_id]
+                for statistic_id in message.get("statistic_ids", [])
+                if statistic_id in self.statistics
+            }
+        elif command == "recorder/clear_statistics":
+            self.statistics_cleared.append(list(message.get("statistic_ids", [])))
+            for statistic_id in message.get("statistic_ids", []):
+                self.statistics.pop(statistic_id, None)
         elif command == "call_service":
             self.service_calls.append(
                 {"domain": message.get("domain"), "service": message.get("service"), "data": message.get("service_data")}

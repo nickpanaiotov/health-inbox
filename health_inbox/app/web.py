@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from . import db, present, sources
 from .config import Config
-from .ha import HaError, rest_post
+from .ha import HaError, clear_statistics, rest_post
 from .ingest import Status
 from .render import Safe, esc, join, options, render
 
@@ -773,6 +773,20 @@ class WebApp:
             return self._redirect("settings", err="No device is watched yet.")
         if request.f("confirm") != "yes":
             return self._redirect("purge", err="Tick the box to confirm.")
+        url = self.config.ha_display_url
+        count = f"{len(entities)} " + ("entity" if len(entities) == 1 else "entities")
+
+        # Statistics first: Home Assistant only waits a few seconds for its
+        # recorder, which the history purge would keep busy.
+        sensors = [entity for entity in entities if entity.startswith("sensor.")]
+        statistics_error = ""
+        before = after = None
+        try:
+            before, after = clear_statistics(self.config.ws_url, self.config.ha_token, sensors)
+        except HaError as err:
+            statistics_error = str(err)
+            _LOG.error("Clearing HA statistics failed: %s", err)
+
         try:
             rest_post(
                 self.config.rest_url("services/recorder/purge_entities"),
@@ -782,12 +796,28 @@ class WebApp:
         except HaError as err:
             _LOG.error("Purge of HA history failed: %s", err)
             return self._redirect("settings", err=f"Purge failed: {err}")
-        _LOG.info("Asked %s to purge history of %d entities", self.config.ha_display_url, len(entities))
-        return self._redirect(
-            "settings",
-            msg=f"Asked {self.config.ha_display_url} to purge the history of {len(entities)} entities. "
-            "Home Assistant does this in the background.",
-        )
+        _LOG.info("Asked %s to purge history and statistics of %s", url, count)
+
+        history = f"Asked {url} to purge the history of {count}; it does that in the background."
+        if statistics_error:
+            return self._redirect(
+                "settings",
+                err=f"{history} Clearing their long-term statistics failed: {statistics_error}. Try again in a minute.",
+            )
+        if after:
+            noun = "sensor" if after == 1 else "sensors"
+            return self._redirect(
+                "settings",
+                err=f"{history} Long-term statistics of {after} {noun} are still there. Try again in a minute.",
+            )
+        if before is None or after is None:
+            statistics = "Their long-term statistics were cleared."
+        elif before == 0:
+            statistics = "They had no long-term statistics."
+        else:
+            noun = "sensor" if before == 1 else "sensors"
+            statistics = f"Long-term statistics of {before} {noun} were removed."
+        return self._redirect("settings", msg=f"{history} {statistics}")
 
     # --- export -----------------------------------------------------------
 

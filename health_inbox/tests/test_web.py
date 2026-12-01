@@ -616,30 +616,108 @@ class SensorsPageTests(WebTestCase):
 
 
 class PurgeAgainstFakeHaTests(unittest.IsolatedAsyncioTestCase):
-    async def test_purge_calls_recorder_purge_entities(self):
-        fake = FakeHA()
-        await fake.start()
-        self.addAsyncCleanup(fake.stop)
-        case = SettingsPageTests("test_purge_requires_the_confirmation_box")
-        case.ha_url = fake.url
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        response = await asyncio.to_thread(case.post, "purge", {"confirm": "yes"})
-        location = dict(response.headers)["Location"]
-        self.assertIn("msg=Asked+http%3A%2F%2F127.0.0.1", location)
+    """The purge removes both stores Home Assistant keeps: the state history
+    and the long-term statistics."""
+
+    ROW = {"start": 1767225600000, "mean": 120.0, "min": 118.0, "max": 124.0}
+
+    async def asyncSetUp(self):
+        self.fake = FakeHA()
+        await self.fake.start()
+        self.addAsyncCleanup(self.fake.stop)
+        # Statistics as Home Assistant would hold them: for the cuff's
+        # sensors, and for a sensor the app has nothing to do with.
+        self.fake.statistics = {
+            "sensor.cuff_systolic": [self.ROW],
+            "sensor.cuff_pulse_pressure": [self.ROW],
+            "sensor.unrelated_power": [self.ROW],
+        }
+        self.case = SettingsPageTests("test_purge_requires_the_confirmation_box")
+        self.case.ha_url = self.fake.url
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        # A flag is a binary sensor: it has history to purge but no statistics.
+        config = dict(DEVICE_CONFIG, metrics=dict(DEVICE_CONFIG["metrics"], irregular_pulse="binary_sensor.cuff_irregular_pulse"))
+        db.update_device(self.case.conn, self.case.cuff, name="Cuff", config=config)
+        self.entities = [
+            "binary_sensor.cuff_irregular_pulse",
+            "sensor.cuff_measured_at",
+            "sensor.cuff_pulse_pressure",
+            "sensor.cuff_systolic",
+        ]
+
+    async def purge(self) -> str:
+        response = await asyncio.to_thread(self.case.post, "purge", {"confirm": "yes"})
+        page = await asyncio.to_thread(self.case.follow, response)
+        return self.case.text(page)
+
+    async def test_purge_removes_history_and_long_term_statistics(self):
+        html = await self.purge()
+        self.assertIn("to purge the history of 4 entities; it does that in the background.", html)
+        self.assertIn("Long-term statistics of 2 sensors were removed.", html)
+        self.assertIn('class="flash ok"', html)
         self.assertEqual(
-            fake.service_calls,
-            [
-                {
-                    "domain": "recorder",
-                    "service": "purge_entities",
-                    "data": {
-                        "entity_id": ["sensor.cuff_measured_at", "sensor.cuff_pulse_pressure", "sensor.cuff_systolic"],
-                        "keep_days": 0,
-                    },
-                }
-            ],
+            self.fake.service_calls,
+            [{"domain": "recorder", "service": "purge_entities", "data": {"entity_id": self.entities, "keep_days": 0}}],
         )
+        # Only sensors are sent, and nothing else in Home Assistant is touched.
+        self.assertEqual(self.fake.statistics_cleared, [[e for e in self.entities if e.startswith("sensor.")]])
+        self.assertEqual(sorted(self.fake.statistics), ["sensor.unrelated_power"])
+
+        # Purging again finds nothing left.
+        html = await self.purge()
+        self.assertIn("They had no long-term statistics.", html)
+
+    async def test_statistics_failure_is_reported_and_history_is_still_purged(self):
+        self.fake.fail_commands = {"recorder/clear_statistics"}
+        html = await self.purge()
+        self.assertIn('class="flash error"', html)
+        self.assertIn("Clearing their long-term statistics failed: recorder/clear_statistics failed: clear_statistics timed out.", html)
+        self.assertIn("Try again in a minute.", html)
+        self.assertEqual(len(self.fake.service_calls), 1)
+        self.assertIn("sensor.cuff_systolic", self.fake.statistics)
+
+    async def test_statistics_are_cleared_even_when_they_cannot_be_counted(self):
+        self.fake.fail_commands = {"recorder/statistics_during_period"}
+        html = await self.purge()
+        self.assertIn("Their long-term statistics were cleared.", html)
+        self.assertEqual(sorted(self.fake.statistics), ["sensor.unrelated_power"])
+
+    async def test_statistics_that_survive_are_reported(self):
+        # A Home Assistant that says yes but keeps the rows.
+        self.fake.statistics_cleared = _Discard(self.fake)
+        html = await self.purge()
+        self.assertIn('class="flash error"', html)
+        self.assertIn("Long-term statistics of 2 sensors are still there.", html)
+
+    async def test_clear_statistics_counts_before_and_after(self):
+        from app import ha
+
+        ids = ["sensor.cuff_systolic", "sensor.never_had_any"]
+        ws_url = self.fake.url.replace("http://", "ws://") + "/api/websocket"
+        self.assertEqual(await asyncio.to_thread(ha.clear_statistics, ws_url, DEFAULT_TOKEN, ids), (1, 0))
+        self.assertEqual(await asyncio.to_thread(ha.clear_statistics, ws_url, DEFAULT_TOKEN, ids), (0, 0))
+        self.assertEqual(await asyncio.to_thread(ha.clear_statistics, ws_url, DEFAULT_TOKEN, []), (0, 0))
+        with self.assertRaises(ha.HaError):
+            await asyncio.to_thread(ha.clear_statistics, ws_url, "wrong-token", ids)
+        with self.assertRaisesRegex(ha.HaError, "cannot reach Home Assistant"):
+            await asyncio.to_thread(ha.clear_statistics, "ws://127.0.0.1:9/api/websocket", DEFAULT_TOKEN, ids)
+
+
+class _Discard(list):
+    """Stands in for the fake's record of clear commands and puts back
+    whatever a command removed, like a recorder that did not do the work."""
+
+    def __init__(self, fake):
+        super().__init__()
+        self._fake = fake
+        self._keep = dict(fake.statistics)
+
+    def append(self, ids):
+        super().append(ids)
+        # The fake pops the ids right after recording them; restore them once
+        # this handler has returned.
+        asyncio.get_running_loop().call_soon(self._fake.statistics.update, self._keep)
 
 
 class HttpServerTests(WebTestCase):
@@ -717,9 +795,19 @@ class HttpServerTests(WebTestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(urllib.request.Request(base + "/settings", data=b"a=1"))
         self.assertEqual(caught.exception.code, 405)
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(urllib.request.Request(base + "/people", data=b"x" * (1024 * 1024 + 1)))
-        self.assertEqual(caught.exception.code, 413)
+        # Announce a form one byte over the limit, but send only a little of
+        # it: the server refuses on the announced size without reading, and
+        # a megabyte still in flight could be cut off before the answer.
+        import http.client
+
+        connection = http.client.HTTPConnection(urlsplit(base).netloc, timeout=5)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", "/people")
+        connection.putheader("Content-Length", str(1024 * 1024 + 1))
+        connection.endheaders()
+        connection.send(b"action=create")
+        self.assertEqual(connection.getresponse().status, 413)
+        self.assertEqual(db.list_people(self.conn), [])
 
 
 if __name__ == "__main__":

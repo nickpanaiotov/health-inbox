@@ -1,14 +1,14 @@
 <p><a href="settings">← Settings</a></p>
 <h1>Purge HA history</h1>
 
-<p>This asks the Home Assistant at <strong><code>$ha_url</code></strong> to delete everything its recorder holds for the $count entities below. It cannot be undone.</p>
+<p>This asks the Home Assistant at <strong><code>$ha_url</code></strong> to delete everything its recorder holds for the $count entities below: the state history, and the long-term statistics, which a history purge alone leaves behind. It cannot be undone.</p>
 <ul class="entities">
 $entities
 </ul>
 <p>Measurements already stored in Health Inbox are not affected, and each sensor keeps its current value. If the entities are not yet excluded from the recorder, Home Assistant starts a new history with the next reading.</p>
 
 <form class="confirm" method="post" action="purge">
-  <label><input type="checkbox" name="confirm" value="yes" required> I want to purge this history at <code>$ha_url</code></label>
-  <button type="submit" class="danger">Purge history</button>
+  <label><input type="checkbox" name="confirm" value="yes" required> I want to purge this history and these statistics at <code>$ha_url</code></label>
+  <button type="submit" class="danger">Purge history and statistics</button>
   <a href="settings">Cancel</a>
 </form>

@@ -126,7 +126,7 @@ class WebSocket:
                 self._writer.write(bytes(head) + payload)
                 await self._writer.drain()
             except (ConnectionError, OSError) as err:
-                self._closed = True
+                self._drop()
                 raise ConnectionClosed(str(err) or "connection lost") from err
 
     async def _read_frame(self) -> tuple[bool, int, bytes]:
@@ -142,7 +142,7 @@ class WebSocket:
             key = await self._reader.readexactly(4) if b1 & 0x80 else None
             payload = await self._reader.readexactly(length)
         except (asyncio.IncompleteReadError, ConnectionError, OSError) as err:
-            self._closed = True
+            self._drop()
             raise ConnectionClosed("connection lost") from err
         if b0 & 0x70:
             raise WebSocketError("reserved bits set; extensions are not supported")
@@ -190,6 +190,11 @@ class WebSocket:
             except WebSocketError:
                 pass
         await self._shutdown()
+
+    def _drop(self) -> None:
+        """The connection is gone: release the socket without a close frame."""
+        self._closed = True
+        self._writer.close()
 
     async def _shutdown(self) -> None:
         self._closed = True
@@ -315,9 +320,12 @@ async def serve(
         except (WebSocketError, ConnectionError, OSError, asyncio.IncompleteReadError, ValueError):
             pass
         finally:
+            # Wait for the close to finish: a stream left half closed is
+            # reported as an unclosed resource when it is collected.
             try:
                 writer.close()
-            except (ConnectionError, OSError):
+                await writer.wait_closed()
+            except (ConnectionError, OSError, ssl.SSLError):
                 pass
 
     return await asyncio.start_server(on_connection, host, port)

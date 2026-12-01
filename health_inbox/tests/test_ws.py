@@ -71,6 +71,9 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         client = await ws.connect(f"ws://127.0.0.1:{port}/")
         with self.assertRaises(ws.ConnectionClosed):
             await asyncio.wait_for(client.recv(), 5)
+        # The lost connection released its socket without being asked to.
+        self.assertTrue(client.closed)
+        self.assertTrue(client._writer.transport.is_closing())
 
     async def test_plain_http_on_the_same_port(self):
         async def http(method, path, headers, body):
