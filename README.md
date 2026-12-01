@@ -249,14 +249,15 @@ Confirmed on the real system:
   ingress.
 - **Detection.** The real cuff is read as a blood pressure monitor and the
   real scale as a scale.
+- **In use.** The owner reported on version 0.4.0 that everything works,
+  with one doubt: after a purge, old values were still visible as Home
+  Assistant's long-term statistics. Version 0.4.1 clears those too.
 
 Still to do on the real system:
 
-- **Real entities.** Confirm on each device's Sensors page that every
-  metric is mapped. The registry fixture was written from the integrations'
-  source, not captured from the devices.
-- **Real readings.** A cuff reading and a weighing arriving in the table.
-- **Recorder.** The exclusion list and the purge against the real history.
+- **Purging statistics.** The purge now also clears long-term statistics,
+  with a command taken from Home Assistant's source and tested against the
+  fake only. Confirm that the old values are gone after running it.
 - **Real event order.** With `log_level: debug` the app logs each watched
   state change (entity only, never the value), which shows the order and
   timing of a real reading.

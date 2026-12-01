@@ -134,6 +134,50 @@ class HaSession:
         await self._socket.close()
 
 
+def clear_statistics(ws_url: str, token: str, statistic_ids: list[str]) -> tuple[int | None, int | None]:
+    """Delete the statistics Home Assistant keeps for the given sensors.
+
+    Purging an entity's history leaves its long-term statistics (an hourly
+    minimum, mean and maximum) in place, and Home Assistant never deletes
+    those by itself. This removes them, together with the short-term ones.
+
+    Runs its own short WebSocket session, so it is called from outside the
+    event loop. Returns how many of the ids had statistics before and how
+    many still have them afterwards, or None for a count that could not be
+    taken. Raises HaError when the deletion itself fails.
+    """
+
+    async def run() -> tuple[int | None, int | None]:
+        session = await HaSession.open(ws_url, token)
+        try:
+
+            async def count() -> int | None:
+                try:
+                    found = await session.call(
+                        "recorder/statistics_during_period",
+                        start_time="1970-01-01T00:00:00+00:00",
+                        period="year",
+                        statistic_ids=statistic_ids,
+                    )
+                except HaError:
+                    return None
+                return sum(1 for rows in (found or {}).values() if rows)
+
+            before = await count()
+            # Home Assistant answers once the recorder has done the work.
+            await session.call("recorder/clear_statistics", statistic_ids=statistic_ids)
+            return before, await count()
+        finally:
+            await session.close()
+
+    if not statistic_ids:
+        return 0, 0
+    try:
+        return asyncio.run(run())
+    except ws.WebSocketError as err:
+        raise HaError(f"cannot reach Home Assistant: {err}") from None
+
+
 # Home Assistant is reached directly. Ignoring proxy settings from the
 # environment keeps the access token from being sent to a proxy.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))

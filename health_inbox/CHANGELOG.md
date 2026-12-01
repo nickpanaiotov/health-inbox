@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- "Purge HA history" now also clears Home Assistant's long-term statistics
+  for the watched sensors. Before, it removed only the state history, and
+  old values stayed visible as hourly statistics. If you ran the purge
+  earlier, run it once more.
+- The result of a purge says how many sensors had statistics removed, and
+  reports it when Home Assistant did not finish in time.
+
 ## 0.4.0
 
 - Temperature is no longer collected. The app is for the Bluetooth cuff and
