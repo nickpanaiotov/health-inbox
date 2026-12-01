@@ -1,0 +1,29 @@
+<p><a href="./?$back">← Measurements</a></p>
+<h1>$heading</h1>
+<p class="lead">$summary</p>
+
+<table class="facts">
+<tr><th scope="row">Measured at</th><td>$measured_at <span class="hint">($time_zone)</span></td></tr>
+<tr><th scope="row">Device</th><td>$device</td></tr>
+<tr><th scope="row">Person</th><td>
+  <form class="row-assign" method="post" action="assign">
+    <input type="hidden" name="ids" value="$id">
+    <input type="hidden" name="detail" value="$id">
+    <input type="hidden" name="back" value="$back">
+    <select name="person_id" aria-label="Person">$person_options</select>
+    <button type="submit">Set</button>
+  </form>
+</td></tr>
+<tr><th scope="row">Assigned at</th><td>$assigned_at</td></tr>
+<tr><th scope="row">Ingested at</th><td>$ingested_at</td></tr>
+</table>
+
+<h2>Stored values</h2>
+<table class="facts">
+$value_rows
+</table>
+
+$derived_block
+
+<h2>Delete</h2>
+$delete_block

@@ -1,0 +1,20 @@
+<h1>People</h1>
+
+<form class="inline add" method="post" action="people">
+  <input type="hidden" name="action" value="create">
+  <label>New person <input type="text" name="name" maxlength="80" required autocomplete="off"></label>
+  <button type="submit">Add</button>
+</form>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Name</th><th>Measurements</th><th>Status</th><th>Actions</th></tr>
+</thead>
+<tbody>
+$rows
+</tbody>
+</table>
+</div>
+
+<p class="hint">Archived people no longer appear in the assign menus. They keep their measurements and stay available as a filter. A person can be deleted only while they have no measurements.</p>

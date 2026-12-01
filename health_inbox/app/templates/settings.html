@@ -1,0 +1,27 @@
+<h1>Settings</h1>
+
+<h2>Home Assistant connection</h2>
+<dl class="facts">
+  <dt>Instance</dt><dd><code>$ha_url</code></dd>
+  <dt>Status</dt><dd><span class="state $connection_class">$connection</span></dd>
+  $last_error
+  <dt>Version</dt><dd>$ha_version</dd>
+  <dt>Time zone</dt><dd>$time_zone</dd>
+</dl>
+
+<h2>Watched devices</h2>
+<p class="hint">Devices come from the app configuration and are read-only here. Entities are matched to metrics each time the app connects.</p>
+$devices
+
+<h2>Remove the data from Home Assistant</h2>
+<p>Step 1. Stop Home Assistant from recording these $entity_count entities: add this to <code>configuration.yaml</code> and restart Home Assistant.</p>
+$exclude_block
+<p>Step 2. Delete the history Home Assistant already recorded for them. Each sensor keeps its current value.</p>
+$purge_block
+
+<h2>Export</h2>
+<ul>
+  <li><a href="health.db">Download the database</a> (SQLite)</li>
+  <li><a href="export.csv?person=all">Download all measurements as CSV</a></li>
+</ul>
+<p class="hint">For a CSV of a filtered view, use the link under the measurements table.</p>

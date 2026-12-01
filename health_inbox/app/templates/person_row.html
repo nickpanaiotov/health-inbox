@@ -1,0 +1,18 @@
+<tr class="$row_class">
+  <td>
+    <form class="inline" method="post" action="people">
+      <input type="hidden" name="id" value="$id">
+      <input type="text" name="name" value="$name" maxlength="80" required autocomplete="off" aria-label="Name">
+      <button type="submit" name="action" value="rename">Rename</button>
+    </form>
+  </td>
+  <td><a href="./?$view_q">$measurements</a></td>
+  <td>$state</td>
+  <td>
+    <form class="inline" method="post" action="people">
+      <input type="hidden" name="id" value="$id">
+      <button type="submit" name="action" value="$archive_action">$archive_label</button>
+      $delete_button
+    </form>
+  </td>
+</tr>

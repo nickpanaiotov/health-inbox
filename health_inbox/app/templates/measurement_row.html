@@ -1,0 +1,15 @@
+<tr>
+  <td class="check"><input type="checkbox" name="ids" value="$id" form="bulk" aria-label="Select this measurement"></td>
+  <td class="nowrap"><a href="measurement?id=$id&amp;back=$back_q">$measured_at</a></td>
+  <td>$kind</td>
+  <td>$device</td>
+  <td>$summary</td>
+  <td>
+    <form class="row-assign" method="post" action="assign">
+      <input type="hidden" name="ids" value="$id">
+      <input type="hidden" name="back" value="$back">
+      <select name="person_id" aria-label="Person">$person_options</select>
+      <button type="submit">Set</button>
+    </form>
+  </td>
+</tr>
