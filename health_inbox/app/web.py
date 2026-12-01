@@ -547,7 +547,7 @@ class WebApp:
                     Safe(
                         '<p class="empty">No supported device found'
                         + (" for this filter" if needle else "")
-                        + ". The app supports blood pressure monitors, scales and temperature sensors.</p>"
+                        + ". The app supports blood pressure monitors and scales.</p>"
                     )
                 )
             if unsupported:

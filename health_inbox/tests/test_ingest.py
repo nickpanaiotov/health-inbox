@@ -18,7 +18,7 @@ THERMO = "sensor.thermometer_temperature"
 CUFF_DEVICE = "fake0omron0device0000000000000001"
 SCALE_DEVICE = "fake0scale0device0000000000000002"
 THERMO_DEVICE = "fake0thermo0device000000000000003"
-ALL_DEVICES = (CUFF_DEVICE, SCALE_DEVICE, THERMO_DEVICE)
+ALL_DEVICES = (CUFF_DEVICE, SCALE_DEVICE)
 KG = {"unit_of_measurement": "kg", "device_class": "weight"}
 
 
@@ -52,7 +52,7 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         """Put devices on the watch list, as the Devices page does."""
         for ha_device_id in ha_device_ids:
             # Name and kind are placeholders: ingestion fills in what it finds.
-            db.watch_device(self.conn, kind="temperature", name="?", ha_device_id=ha_device_id, config={})
+            db.watch_device(self.conn, kind="blood_pressure", name="?", ha_device_id=ha_device_id, config={})
 
     def make_config(self, token=DEFAULT_TOKEN):
         return config_module.Config(
@@ -122,8 +122,6 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scale.device_name, "Bathroom scale")  # name_by_user wins
         self.assertEqual((scale.values["weight"].num, scale.values["weight"].unit), (70.25, "kg"))
         self.assertEqual((scale.values["impedance"].num, scale.values["impedance"].unit), (512, "Ω"))
-        # The thermometer is unavailable: nothing to catch up on.
-        self.assertEqual(self.stored("temperature"), [])
         snapshot = self.status.snapshot()
         self.assertTrue(snapshot["connected"])
         self.assertEqual(snapshot["time_zone"], "Europe/Sofia")
@@ -134,7 +132,6 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
             {
                 CUFF_DEVICE: ("HEM-7600T-E 21E8", "blood_pressure"),
                 SCALE_DEVICE: ("Bathroom scale", "body_composition"),
-                THERMO_DEVICE: ("Thermometer", "temperature"),
             },
         )
 
@@ -150,13 +147,13 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
             {
                 CUFF_DEVICE: ("HEM-7600T-E 21E8", "blood_pressure"),
                 SCALE_DEVICE: ("Bathroom scale", "body_composition"),
-                THERMO_DEVICE: ("Thermometer", "temperature"),
+                THERMO_DEVICE: ("Thermometer", None),
                 "fake0other0device": ("Unrelated plug", None),
             },
         )
         self.assertEqual((found[CUFF_DEVICE]["manufacturer"], found[CUFF_DEVICE]["model"]), ("Omron", "HEM-7600T-E"))
         self.assertEqual(found[CUFF_DEVICE]["config"]["metrics"]["systolic"], f"sensor.{CUFF}_systolic")
-        self.assertEqual(found["fake0other0device"]["reason"], "no blood pressure, weight or temperature sensor found")
+        self.assertEqual(found["fake0other0device"]["reason"], "no blood pressure or weight sensor found")
         self.assertIsNone(found["fake0other0device"]["config"])
         self.assertEqual(self.status.candidate(SCALE_DEVICE)["name"], "Bathroom scale")
         self.assertIsNone(self.status.candidate("nope"))
@@ -302,17 +299,17 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.7)
         self.assertEqual(len(self.stored("body_composition")), 1)
 
-    async def test_temperature(self):
-        await self.start_ingestor()
+    async def test_a_thermometer_is_not_collected(self):
+        """Temperature is not a kind any more: a watched thermometer is
+        reported as unsupported and its readings are left alone."""
+        await self.start_ingestor(watch=(THERMO_DEVICE,))
         await self.ready()
+        self.assertIn("Not supported any more", self.status.snapshot()["device_notes"][THERMO_DEVICE])
         attributes = {"unit_of_measurement": "°C", "device_class": "temperature"}
         await self.fake.set_state(THERMO, 36.8, attributes)
-        await self.fake.set_state(THERMO, "unavailable", attributes)
-        await self.fake.set_state(THERMO, 36.8, attributes)  # back with the old value
         await self.fake.set_state(THERMO, 37.9, attributes)
-        await self.until(lambda: len(self.stored("temperature")) == 2)
-        await asyncio.sleep(0.1)
-        self.assertEqual([m.values["temperature"].num for m in self.stored("temperature")], [36.8, 37.9])
+        await asyncio.sleep(0.3)
+        self.assertEqual(self.stored(), [])
 
     async def test_unrelated_entities_are_ignored(self):
         await self.start_ingestor()
@@ -337,16 +334,16 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.stored(), [])
 
     async def test_missing_device_unsupported_device_and_choices_made_by_hand(self):
-        # Wrong on purpose: treat the battery sensor as the temperature.
-        db.set_overrides(self.conn, THERMO_DEVICE, {"sensor.thermometer_battery": "temperature", THERMO: "ignore"})
-        await self.start_ingestor(watch=("does-not-exist", "fake0other0device", THERMO_DEVICE))
+        # Wrong on purpose: treat the plug's power sensor as a weight.
+        db.set_overrides(self.conn, "fake0other0device", {"sensor.unrelated_power": "weight"})
+        await self.start_ingestor(watch=("does-not-exist", THERMO_DEVICE, "fake0other0device"))
         await self.ready()
         notes = self.status.snapshot()["device_notes"]
         self.assertEqual(notes["does-not-exist"], "This device is no longer in Home Assistant.")
-        self.assertIn("Not supported any more: no blood pressure", notes["fake0other0device"])
-        self.assertNotIn(THERMO_DEVICE, notes)
-        reading = self.stored("temperature")[-1]  # the battery state, by override
-        self.assertEqual(reading.values["temperature"].num, 88)
+        self.assertIn("Not supported any more: no blood pressure", notes[THERMO_DEVICE])
+        self.assertNotIn("fake0other0device", notes)
+        reading = self.stored("body_composition")[-1]  # the power reading, by the choice made by hand
+        self.assertEqual(reading.values["weight"].num, 12.5)
         self.assertEqual(len(self.stored()), 1)
 
     async def test_registry_change_remaps_entities(self):

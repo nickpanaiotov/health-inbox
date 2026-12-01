@@ -5,7 +5,9 @@ authentication, `subscribe_events`, `get_states`, `get_config`, the device
 and entity registry lists, `ping`, and `POST /api/services/...`.
 
 Run it as a development target (it replays the scenarios in
-`fixtures/scenarios` in a loop, with fresh timestamps and invented values):
+`fixtures/scenarios` for the cuff and the scale in a loop, with fresh
+timestamps and invented values). Its registry also holds a thermometer and a
+plug, which the app lists as unsupported:
 
     python3 -m tests.fake_ha --port 8123
 

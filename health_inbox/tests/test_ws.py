@@ -98,6 +98,7 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
             writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
             await writer.drain()
             writer.close()
+            await writer.wait_closed()
 
         server = await asyncio.start_server(no_upgrade, "127.0.0.1", 0)
         self.addAsyncCleanup(self._stop, server)

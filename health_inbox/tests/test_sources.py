@@ -106,6 +106,11 @@ class RegistryCase(unittest.TestCase):
     def _of(self, device_id):
         return [e for e in self.entities if e["device_id"] == device_id]
 
+    def _twin(self):
+        """A second weight sensor on the scale, competing with the first."""
+        weight = next(e for e in self._of(SCALE_DEVICE) if e["entity_id"].endswith("_5ab3_weight"))
+        return dict(weight, entity_id="sensor.mi_body_composition_scale_5ab3_spare_weight")
+
 
 class MappingTests(RegistryCase):
     def test_omron(self):
@@ -154,11 +159,6 @@ class MappingTests(RegistryCase):
         self.assertEqual(mapping.related, [f"{prefix}_weight_non_stabilized"])
         self.assertEqual(mapping.ignored[f"{prefix}_signal_strength"], "disabled in Home Assistant")
 
-    def test_temperature(self):
-        mapping = sources.resolve_mapping("temperature", self._of(THERMO_DEVICE), self.states)
-        self.assertEqual(mapping.metrics, {"temperature": "sensor.thermometer_temperature"})
-        self.assertTrue(mapping.usable)
-
     def test_missing_required_metric_is_a_problem(self):
         entities = [e for e in self._of(OMRON_DEVICE) if not e["entity_id"].endswith("_measured_at")]
         mapping = sources.resolve_mapping("blood_pressure", entities, self.states)
@@ -178,8 +178,7 @@ class MappingTests(RegistryCase):
         self.assertIn("sensor.mi_body_composition_scale_5ab3_weight", mapping.ignored)
 
     def test_two_candidates_for_one_metric_is_a_problem(self):
-        twin = dict(self._of(THERMO_DEVICE)[0], entity_id="sensor.thermometer_probe_temperature")
-        mapping = sources.resolve_mapping("temperature", self._of(THERMO_DEVICE) + [twin], self.states)
+        mapping = sources.resolve_mapping("body_composition", self._of(SCALE_DEVICE) + [self._twin()], self.states)
         self.assertFalse(mapping.usable)
         self.assertIn("choose one on the device's Sensors page", mapping.problems[0])
 
@@ -191,7 +190,6 @@ class DetectionTests(RegistryCase):
         expected = {
             OMRON_DEVICE: "blood_pressure",
             SCALE_DEVICE: "body_composition",
-            THERMO_DEVICE: "temperature",
         }
         for device_id, kind in expected.items():
             detection = sources.detect(self._of(device_id), self.states)
@@ -208,19 +206,31 @@ class DetectionTests(RegistryCase):
         self.assertFalse(detection.supported)
         self.assertIsNone(detection.kind)
         self.assertIsNone(detection.mapping)
-        self.assertEqual(detection.reason, "no blood pressure, weight or temperature sensor found")
+        self.assertEqual(detection.reason, "no blood pressure or weight sensor found")
         self.assertFalse(sources.detect([], {}).supported)
 
-    def test_two_candidates_make_a_device_unsupported_with_the_reason(self):
-        twin = dict(self._of(THERMO_DEVICE)[0], entity_id="sensor.thermometer_probe_temperature")
-        detection = sources.detect(self._of(THERMO_DEVICE) + [twin], self.states)
+    def test_a_thermometer_is_not_supported(self):
+        """Temperature was a kind until 0.3. It was removed: the app is for
+        the Bluetooth cuff and scale."""
+        self.assertEqual(self.states["sensor.thermometer_temperature"]["attributes"]["device_class"], "temperature")
+        detection = sources.detect(self._of(THERMO_DEVICE), self.states)
         self.assertFalse(detection.supported)
-        self.assertIn("both sensor.thermometer_probe_temperature and sensor.thermometer_temperature match", detection.reason)
-        # Ignoring one of them with an override settles it.
-        detection = sources.detect(
-            self._of(THERMO_DEVICE) + [twin], self.states, {"sensor.thermometer_probe_temperature": "ignore"}
+        self.assertEqual(detection.reason, "no blood pressure or weight sensor found")
+        self.assertEqual(sources.KINDS, ("blood_pressure", "body_composition"))
+        self.assertNotIn("temperature", {m for metrics in sources.KIND_METRICS.values() for m in metrics})
+
+    def test_two_candidates_make_a_device_unsupported_with_the_reason(self):
+        twin = self._twin()
+        detection = sources.detect(self._of(SCALE_DEVICE) + [twin], self.states)
+        self.assertFalse(detection.supported)
+        self.assertIn(
+            "both sensor.mi_body_composition_scale_5ab3_spare_weight and "
+            "sensor.mi_body_composition_scale_5ab3_weight match",
+            detection.reason,
         )
-        self.assertEqual(detection.kind, "temperature")
+        # Ignoring one of them by hand settles it.
+        detection = sources.detect(self._of(SCALE_DEVICE) + [twin], self.states, {twin["entity_id"]: "ignore"})
+        self.assertEqual(detection.kind, "body_composition")
 
     def test_an_override_can_make_a_device_supported(self):
         plug = self._of("fake0other0device")
@@ -237,13 +247,12 @@ class DetectionTests(RegistryCase):
         self.assertEqual(detection.mapping.metrics, {"weight": "sensor.acme_scale_body_mass_reading"})
 
     def test_blood_pressure_wins_over_other_kinds(self):
-        """A monitor that also reports a temperature is still a monitor."""
-        extra = {"entity_id": "sensor.hem_7600t_e_21e8_temperature"}
-        states = dict(self.states, **{extra["entity_id"]: {"state": "21", "attributes": {"device_class": "temperature"}}})
+        """A monitor that also reports a weight is still a monitor."""
+        extra = {"entity_id": "sensor.hem_7600t_e_21e8_cuff_weight"}
+        states = dict(self.states, **{extra["entity_id"]: {"state": "0.3", "attributes": {"device_class": "weight"}}})
         detection = sources.detect(self._of(OMRON_DEVICE) + [extra], states)
         self.assertEqual(detection.kind, "blood_pressure")
         self.assertIn(extra["entity_id"], detection.mapping.unmapped)
-
 
 if __name__ == "__main__":
     unittest.main()

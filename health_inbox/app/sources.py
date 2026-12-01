@@ -1,9 +1,9 @@
 """Per-kind rules: what kind of device a set of HA entities is, which entity
 carries which metric, and how a burst of state changes becomes one reading.
 
-A kind names what is measured (`blood_pressure`, `body_composition`,
-`temperature`), not a brand. The same word is the kind of the device and of
-the measurements it produces. What is brand-specific is only the table of
+A kind names what is measured (`blood_pressure`, `body_composition`), not a
+brand. The same word is the kind of the device and of the measurements it
+produces. What is brand-specific is only the table of
 keys used to recognise entities.
 
 Everything here is pure. A grouper is fed state changes and the current time
@@ -132,19 +132,17 @@ _SCALE_IGNORED = ("weight_non_stabilized",)
 
 # The kinds the app knows, in the order they are tried when a device's kind is
 # detected: the first whose required metrics are all found wins.
-KINDS = ("blood_pressure", "body_composition", "temperature")
+KINDS = ("blood_pressure", "body_composition")
 
 # Every metric a kind can hold. An entity can be set to any of them by hand.
 KIND_METRICS = {
     "blood_pressure": tuple(rule.metric for rule in _BLOOD_PRESSURE_RULES),
     "body_composition": tuple(rule.metric for rule in _SCALE_RULES),
-    "temperature": ("temperature",),
 }
 
 REQUIRED_METRICS = {
     "blood_pressure": ("measured_at", "systolic", "diastolic"),
     "body_composition": ("weight",),
-    "temperature": ("temperature",),
 }
 
 
@@ -268,16 +266,6 @@ def resolve_mapping(
         else:
             rules = ()
 
-        if kind == "temperature":
-            if domain == "sensor" and (
-                attributes.get("device_class") == "temperature"
-                or entity_id.endswith("_temperature")
-            ):
-                assign("temperature", entity_id)
-            else:
-                mapping.unmapped.append(entity_id)
-            continue
-
         for rule in rules:
             # A metric taken by an override is not available to auto-mapping.
             if _matches(rule, entity):
@@ -329,7 +317,7 @@ def detect(
         if not missing and not ambiguous:
             # Everything needed is there, but more than once.
             ambiguous = "; ".join(mapping.problems)
-    return Detection(reason=ambiguous or "no blood pressure, weight or temperature sensor found")
+    return Detection(reason=ambiguous or "no blood pressure or weight sensor found")
 
 
 # --- readings ---------------------------------------------------------------
@@ -592,44 +580,7 @@ class ScaleGrouper(Grouper):
         ]
 
 
-class TemperatureGrouper(Grouper):
-    """Temperature: every change to a valid number is one reading."""
-
-    kind = "temperature"
-
-    def on_state(self, entity_id, old, new, now):
-        if entity_id not in self._by_entity:
-            return []
-        if new is None:
-            self.states.pop(entity_id, None)
-            return []
-        self.states[entity_id] = new
-        return self._reading(new, uncertain=not is_valid(old))
-
-    def catch_up(self, states, now):
-        self._remember(states)
-        return self._reading(self._state("temperature"), uncertain=True)
-
-    def _reading(self, state: dict | None, *, uncertain: bool) -> list[Reading]:
-        number = parse_number(state)
-        moment = _state_time(state)
-        if number is None or moment is None:
-            return []
-        key = iso_utc(moment)
-        return [
-            Reading(
-                self.kind,
-                measured_at=key,
-                source_key=key,
-                values=[MetricValue("temperature", num=number, unit=_unit(state, "°C"))],
-                primary_num=number,
-                uncertain=uncertain,
-            )
-        ]
-
-
 GROUPERS: dict[str, type[Grouper]] = {
     "blood_pressure": BloodPressureGrouper,
     "body_composition": ScaleGrouper,
-    "temperature": TemperatureGrouper,
 }
