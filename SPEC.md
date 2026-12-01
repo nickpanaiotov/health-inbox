@@ -150,7 +150,7 @@ CREATE INDEX measurement_person ON measurement(person_id, measured_at);
 
 `device.config` is written each time the app maps a device. Its keys: `metrics` (metric → entity_id), `ignored` (entity_id → reason), `related` (entities that are not ingested but hold health values in HA: derived sensors and the non-stabilized weight), `unmapped`, and `problems`.
 
-Adding a new kind (temperature, glucose, …) means a new `kind` in the options schema, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 1. A shipped migration is never edited; new ones are appended.
+Adding a new kind (temperature, glucose, …) means a new `kind` in the options schema, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. The README lists the steps under "Adding devices and new kinds of source". Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 1. A shipped migration is never edited; new ones are appended.
 
 Metrics stored per kind:
 
