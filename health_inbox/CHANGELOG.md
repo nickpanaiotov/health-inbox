@@ -11,3 +11,4 @@ First version.
 - People: create, rename, archive, delete.
 - Settings: connection status, entity mapping, recorder exclusion list,
   "Purge HA history", database and CSV export.
+- App icon and logo.

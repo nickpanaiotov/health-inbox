@@ -42,8 +42,10 @@ Then follow [`DOCS.md`](health_inbox/DOCS.md) to configure the devices.
 
 ```
 repository.yaml
+assets/               icon.svg and logo.svg, the sources of the two PNGs below
 health_inbox/
   config.yaml        app manifest: ingress, homeassistant_api, options schema
+  icon.png, logo.png shown in the app store and on the app page
   Dockerfile
   run.sh
   app/
@@ -163,3 +165,10 @@ Still to do on the real system:
 - **Real event order.** With `log_level: debug` the app logs each watched
   state change (entity only, never the value), which shows the order and
   timing of a real reading.
+
+## Icon and logo
+
+`health_inbox/icon.png` (256×256) and `health_inbox/logo.png` (500×200,
+transparent background) are rendered from the SVG files in `assets/`. The
+logo's wordmark is set in Inter SemiBold; render it on a machine that has
+the font, or the fallback font changes its width.
