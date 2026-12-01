@@ -1,0 +1,7 @@
+# Secrets and real health data never go into the repository.
+.env
+.local/
+
+__pycache__/
+*.py[cod]
+.DS_Store
