@@ -66,7 +66,7 @@ class SequenceTests(unittest.TestCase):
 
     def test_second_cuff_reading_inside_settle_window_is_not_lost(self):
         metrics = {"measured_at": "sensor.c_at", "systolic": "sensor.c_sys", "diastolic": "sensor.c_dia"}
-        grouper = sources.OmronGrouper(metrics)
+        grouper = sources.BloodPressureGrouper(metrics)
 
         def state(value):
             return {"state": value, "attributes": {}, "last_changed": "2026-02-03T06:00:00+00:00"}
@@ -95,7 +95,9 @@ class SequenceTests(unittest.TestCase):
         self.assertIsNone(sources.parse_number(None))
 
 
-class MappingTests(unittest.TestCase):
+class RegistryCase(unittest.TestCase):
+    """Gives tests the fake registry and states."""
+
     def setUp(self):
         registry = load_fixture("registry.json")
         self.entities = registry["entities"]
@@ -104,8 +106,10 @@ class MappingTests(unittest.TestCase):
     def _of(self, device_id):
         return [e for e in self.entities if e["device_id"] == device_id]
 
+
+class MappingTests(RegistryCase):
     def test_omron(self):
-        mapping = sources.resolve_mapping("omron_bp", self._of(OMRON_DEVICE), self.states)
+        mapping = sources.resolve_mapping("blood_pressure", self._of(OMRON_DEVICE), self.states)
         self.assertTrue(mapping.usable, mapping.problems)
         prefix = "hem_7600t_e_21e8"
         self.assertEqual(
@@ -136,13 +140,13 @@ class MappingTests(unittest.TestCase):
     def test_omron_by_entity_id_alone(self):
         """Without translation keys or unique ids the entity names still map."""
         bare = [{"entity_id": e["entity_id"], "entity_category": e["entity_category"]} for e in self._of(OMRON_DEVICE)]
-        mapping = sources.resolve_mapping("omron_bp", bare, self.states)
+        mapping = sources.resolve_mapping("blood_pressure", bare, self.states)
         self.assertTrue(mapping.usable, mapping.problems)
         self.assertEqual(mapping.metrics["pulse"], "sensor.hem_7600t_e_21e8_pulse")
         self.assertEqual(mapping.metrics["measured_at"], "sensor.hem_7600t_e_21e8_measured_at")
 
     def test_scale(self):
-        mapping = sources.resolve_mapping("xiaomi_scale", self._of(SCALE_DEVICE), self.states)
+        mapping = sources.resolve_mapping("body_composition", self._of(SCALE_DEVICE), self.states)
         self.assertTrue(mapping.usable, mapping.problems)
         prefix = "sensor.mi_body_composition_scale_5ab3"
         self.assertEqual(mapping.metrics, {"weight": f"{prefix}_weight", "impedance": f"{prefix}_impedance"})
@@ -157,14 +161,14 @@ class MappingTests(unittest.TestCase):
 
     def test_missing_required_metric_is_a_problem(self):
         entities = [e for e in self._of(OMRON_DEVICE) if not e["entity_id"].endswith("_measured_at")]
-        mapping = sources.resolve_mapping("omron_bp", entities, self.states)
+        mapping = sources.resolve_mapping("blood_pressure", entities, self.states)
         self.assertFalse(mapping.usable)
         self.assertEqual(mapping.problems, ["no entity found for measured_at"])
 
     def test_override_wins_and_can_ignore(self):
         entities = self._of(SCALE_DEVICE) + [{"entity_id": "sensor.helper_weight"}]
         mapping = sources.resolve_mapping(
-            "xiaomi_scale",
+            "body_composition",
             entities,
             self.states,
             {"sensor.helper_weight": "weight", "sensor.mi_body_composition_scale_5ab3_impedance": "ignore"},
@@ -178,6 +182,67 @@ class MappingTests(unittest.TestCase):
         mapping = sources.resolve_mapping("temperature", self._of(THERMO_DEVICE) + [twin], self.states)
         self.assertFalse(mapping.usable)
         self.assertIn("choose one with entity_overrides", mapping.problems[0])
+
+
+class DetectionTests(RegistryCase):
+    """The kind of a device is worked out from its entities."""
+
+    def test_each_fixture_device(self):
+        expected = {
+            OMRON_DEVICE: "blood_pressure",
+            SCALE_DEVICE: "body_composition",
+            THERMO_DEVICE: "temperature",
+        }
+        for device_id, kind in expected.items():
+            detection = sources.detect(self._of(device_id), self.states)
+            self.assertTrue(detection.supported, device_id)
+            self.assertEqual(detection.kind, kind)
+            self.assertEqual(detection.reason, "")
+            self.assertTrue(detection.mapping.usable)
+        # The detected mapping is the one the kind's own rules give.
+        cuff = sources.detect(self._of(OMRON_DEVICE), self.states).mapping
+        self.assertEqual(cuff.metrics, sources.resolve_mapping("blood_pressure", self._of(OMRON_DEVICE), self.states).metrics)
+
+    def test_device_without_health_sensors_is_unsupported(self):
+        detection = sources.detect(self._of("fake0other0device"), self.states)
+        self.assertFalse(detection.supported)
+        self.assertIsNone(detection.kind)
+        self.assertIsNone(detection.mapping)
+        self.assertEqual(detection.reason, "no blood pressure, weight or temperature sensor found")
+        self.assertFalse(sources.detect([], {}).supported)
+
+    def test_two_candidates_make_a_device_unsupported_with_the_reason(self):
+        twin = dict(self._of(THERMO_DEVICE)[0], entity_id="sensor.thermometer_probe_temperature")
+        detection = sources.detect(self._of(THERMO_DEVICE) + [twin], self.states)
+        self.assertFalse(detection.supported)
+        self.assertIn("both sensor.thermometer_probe_temperature and sensor.thermometer_temperature match", detection.reason)
+        # Ignoring one of them with an override settles it.
+        detection = sources.detect(
+            self._of(THERMO_DEVICE) + [twin], self.states, {"sensor.thermometer_probe_temperature": "ignore"}
+        )
+        self.assertEqual(detection.kind, "temperature")
+
+    def test_an_override_can_make_a_device_supported(self):
+        plug = self._of("fake0other0device")
+        detection = sources.detect(plug, self.states, {"sensor.unrelated_power": "weight"})
+        self.assertEqual(detection.kind, "body_composition")
+        self.assertEqual(detection.mapping.metrics, {"weight": "sensor.unrelated_power"})
+
+    def test_any_weight_sensor_makes_a_scale(self):
+        """Another brand of scale is recognised by the weight device class."""
+        entities = [{"entity_id": "sensor.acme_scale_body_mass_reading"}, {"entity_id": "sensor.acme_scale_battery", "entity_category": "diagnostic"}]
+        states = {"sensor.acme_scale_body_mass_reading": {"state": "70.1", "attributes": {"device_class": "weight"}}}
+        detection = sources.detect(entities, states)
+        self.assertEqual(detection.kind, "body_composition")
+        self.assertEqual(detection.mapping.metrics, {"weight": "sensor.acme_scale_body_mass_reading"})
+
+    def test_blood_pressure_wins_over_other_kinds(self):
+        """A monitor that also reports a temperature is still a monitor."""
+        extra = {"entity_id": "sensor.hem_7600t_e_21e8_temperature"}
+        states = dict(self.states, **{extra["entity_id"]: {"state": "21", "attributes": {"device_class": "temperature"}}})
+        detection = sources.detect(self._of(OMRON_DEVICE) + [extra], states)
+        self.assertEqual(detection.kind, "blood_pressure")
+        self.assertIn(extra["entity_id"], detection.mapping.unmapped)
 
 
 if __name__ == "__main__":

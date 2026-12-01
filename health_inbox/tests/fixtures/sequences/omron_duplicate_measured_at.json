@@ -1,6 +1,6 @@
 {
   "description": "After a reading, the timestamp entity fires again with the same value (an attribute changed on the next poll), and a snapshot repeats it. One reading only.",
-  "device_kind": "omron_bp",
+  "device_kind": "blood_pressure",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "measured_at": "sensor.cuff_measured_at",

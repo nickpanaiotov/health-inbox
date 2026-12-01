@@ -68,6 +68,14 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX measurement_measured_at ON measurement(measured_at);
     CREATE INDEX measurement_person ON measurement(person_id, measured_at);
     """,
+    # 2: devices are chosen in the app instead of the options, and a device's
+    # kind is the kind of what it measures, not a brand. A device that is no
+    # longer watched keeps its row for as long as it has measurements.
+    """
+    ALTER TABLE device ADD COLUMN watched INTEGER NOT NULL DEFAULT 1;
+    UPDATE device SET kind = 'blood_pressure' WHERE kind = 'omron_bp';
+    UPDATE device SET kind = 'body_composition' WHERE kind = 'xiaomi_scale';
+    """,
 )
 
 
@@ -183,16 +191,18 @@ def delete_person(conn: sqlite3.Connection, person_id: int) -> None:
 # --- devices --------------------------------------------------------------
 
 
-def upsert_device(
+def watch_device(
     conn: sqlite3.Connection, *, kind: str, name: str, ha_device_id: str, config: dict
 ) -> int:
+    """Start watching a Home Assistant device, or update one already known."""
     payload = json.dumps(config, sort_keys=True)
     with conn:
         conn.execute(
             """
-            INSERT INTO device (kind, name, ha_device_id, config) VALUES (?, ?, ?, ?)
+            INSERT INTO device (kind, name, ha_device_id, config, watched) VALUES (?, ?, ?, ?, 1)
             ON CONFLICT (ha_device_id) DO UPDATE
-              SET kind = excluded.kind, name = excluded.name, config = excluded.config
+              SET kind = excluded.kind, name = excluded.name, config = excluded.config,
+                  watched = 1
             """,
             (kind, name, ha_device_id, payload),
         )
@@ -200,14 +210,53 @@ def upsert_device(
     return int(row["id"])
 
 
-def list_devices(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def update_device(
+    conn: sqlite3.Connection, device_id: int, *, name: str, config: dict, kind: str | None = None
+) -> None:
+    """Record what ingestion found for a watched device on this connection.
+
+    `kind` is left as it is when the device could not be recognised.
+    """
+    payload = json.dumps(config, sort_keys=True)
+    with conn:
+        conn.execute(
+            "UPDATE device SET name = ?, config = ?, kind = COALESCE(?, kind) WHERE id = ?",
+            (name, payload, kind, device_id),
+        )
+
+
+def unwatch_device(conn: sqlite3.Connection, ha_device_id: str) -> bool:
+    """Stop watching a device. Its measurements stay.
+
+    The device row stays too while measurements refer to it; without any it
+    is removed. Returns False when the device was not being watched.
+    """
+    with conn:
+        row = conn.execute(
+            "SELECT id FROM device WHERE ha_device_id = ? AND watched = 1", (ha_device_id,)
+        ).fetchone()
+        if row is None:
+            return False
+        used = conn.execute(
+            "SELECT COUNT(*) FROM measurement WHERE device_id = ?", (row["id"],)
+        ).fetchone()[0]
+        if used:
+            conn.execute("UPDATE device SET watched = 0 WHERE id = ?", (row["id"],))
+        else:
+            conn.execute("DELETE FROM device WHERE id = ?", (row["id"],))
+    return True
+
+
+def list_devices(conn: sqlite3.Connection, *, watched: bool | None = None) -> list[sqlite3.Row]:
+    """Devices with their last ingestion time. `watched` filters when given."""
+    where = "" if watched is None else f"WHERE d.watched = {1 if watched else 0}"
     return conn.execute(
-        """
+        f"""
         SELECT d.*,
                (SELECT MAX(m.ingested_at) FROM measurement m WHERE m.device_id = d.id)
                  AS last_ingested_at,
                (SELECT COUNT(*) FROM measurement m WHERE m.device_id = d.id) AS measurements
-        FROM device d ORDER BY d.name COLLATE NOCASE
+        FROM device d {where} ORDER BY d.name COLLATE NOCASE
         """
     ).fetchall()
 

@@ -1,8 +1,12 @@
 """Ingestion: follow Home Assistant state changes and store readings.
 
-One long-running task. Per connection it maps the watched devices' entities,
+One long-running task. Per connection it lists the devices Home Assistant
+has and works out which the app supports, maps the watched devices' entities,
 catches up on their current state, then feeds state changes to the groupers
 in `sources`. It reconnects with backoff and catches up again each time.
+
+Which devices are watched is chosen on the app's Devices page and kept in the
+database. The web thread asks for a resync after every such change.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Callable
 
 from . import db, sources
 from .config import Config
@@ -38,7 +43,12 @@ class Status:
             "ha_version": None,
             "time_zone": None,
             "device_notes": {},
+            # Every device in the HA registry with what the app makes of it,
+            # as of `candidates_at`. None until the first connection.
+            "candidates": None,
+            "candidates_at": None,
         }
+        self._resync_hook: Callable[[], None] | None = None
 
     def update(self, **changes) -> None:
         with self._lock:
@@ -55,9 +65,32 @@ class Status:
         with self._lock:
             return self._data["time_zone"]
 
+    def candidate(self, ha_device_id: str) -> dict | None:
+        """The registry device with this ID as last seen, if any."""
+        with self._lock:
+            for candidate in self._data["candidates"] or ():
+                if candidate["id"] == ha_device_id:
+                    return candidate
+        return None
+
+    def set_resync_hook(self, hook: Callable[[], None] | None) -> None:
+        with self._lock:
+            self._resync_hook = hook
+
+    def request_resync(self) -> None:
+        """Ask ingestion to read the registry and the watch list again.
+
+        Safe to call from any thread. Does nothing while ingestion is not
+        running; it reads both on its next connection anyway.
+        """
+        with self._lock:
+            hook = self._resync_hook
+        if hook is not None:
+            hook()
+
 
 class _Resync(Exception):
-    """The registry changed: reconnect now and map entities again."""
+    """Reconnect now and map entities again."""
 
 
 @dataclass
@@ -74,6 +107,11 @@ class _Plan:
     watched: list[_Watched] = field(default_factory=list)
     by_entity: dict[str, list[_Watched]] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)
+    candidates: list[dict] = field(default_factory=list)
+
+
+def _device_name(entry: dict) -> str:
+    return entry.get("name_by_user") or entry.get("name") or entry.get("id") or "Unnamed device"
 
 
 class Ingestor:
@@ -82,11 +120,14 @@ class Ingestor:
         self._status = status
         self._clock = clock
         self._conn = None
+        self._resync = asyncio.Event()
         self.ready = asyncio.Event()  # set once a connection has caught up
 
     async def run(self, stop: asyncio.Event) -> None:
         """Run until `stop` is set."""
         self._conn = db.connect(self._config.db_path)
+        loop = asyncio.get_running_loop()
+        self._status.set_resync_hook(lambda: loop.call_soon_threadsafe(self._resync.set))
         attempt = 0
         try:
             while not stop.is_set():
@@ -94,7 +135,7 @@ class Ingestor:
                     await self._session(stop)
                     attempt = 0
                 except _Resync:
-                    _LOG.info("Home Assistant registry changed; mapping entities again")
+                    _LOG.info("Devices or entities changed; mapping again")
                     attempt = 0
                     continue
                 except HaAuthError as err:
@@ -119,6 +160,7 @@ class Ingestor:
                 except asyncio.TimeoutError:
                     pass
         finally:
+            self._status.set_resync_hook(None)
             self._conn.close()
             self._conn = None
 
@@ -143,12 +185,17 @@ class Ingestor:
             entities = await session.call("config/entity_registry/list") or []
             states = {s["entity_id"]: s for s in await session.call("get_states") or []}
 
+            # A change to the watch list made from here on is not in the plan
+            # below unless its resync request is still pending afterwards.
+            self._resync.clear()
             plan = self._build_plan(devices, entities, states)
             self._status.update(
                 connected=True,
                 since=db.utcnow(),
                 last_error=None,
                 device_notes=plan.notes,
+                candidates=plan.candidates,
+                candidates_at=db.utcnow(),
             )
             now = self._clock()
             for watched in plan.watched:
@@ -160,71 +207,88 @@ class Ingestor:
 
     def _build_plan(self, devices: list[dict], entities: list[dict], states: dict[str, dict]) -> _Plan:
         plan = _Plan()
-        registry = {d.get("id"): d for d in devices}
+        registry = {d["id"]: d for d in devices if d.get("id")}
         entity_by_id = {e["entity_id"]: e for e in entities if e.get("entity_id")}
-        watched_ids = {d.ha_device_id for d in self._config.devices}
+        members: dict[str, dict[str, dict]] = {device_id: {} for device_id in registry}
+        for entity in entity_by_id.values():
+            if entity.get("device_id") in members:
+                members[entity["device_id"]][entity["entity_id"]] = entity
 
-        for device in self._config.devices:
-            entry = registry.get(device.ha_device_id)
-            if entry is None:
-                note = "device not found in the Home Assistant device registry"
-                _LOG.error("Device %s (%s): %s", device.ha_device_id, device.kind, note)
-                plan.notes[device.ha_device_id] = note
+        # An override belongs to the device it names, else to its entity's device.
+        overrides: dict[str, dict[str, str]] = {}
+        for override in self._config.overrides:
+            target = override.ha_device_id or (entity_by_id.get(override.entity_id) or {}).get("device_id")
+            if target not in registry:
+                if override.metric != "ignore":
+                    _LOG.warning(
+                        "entity_overrides: %s does not belong to a device; add device_id",
+                        override.entity_id,
+                    )
                 continue
-            name = device.name or entry.get("name_by_user") or entry.get("name") or device.ha_device_id
-
-            overrides: dict[str, str] = {}
-            members = {e["entity_id"]: e for e in entities if e.get("device_id") == device.ha_device_id}
-            for override in self._config.overrides:
-                target = override.ha_device_id or (entity_by_id.get(override.entity_id) or {}).get("device_id")
-                if target is None and len(watched_ids) == 1:
-                    target = device.ha_device_id
-                if target != device.ha_device_id:
-                    continue
-                overrides[override.entity_id] = override.metric
-                members.setdefault(
-                    override.entity_id,
-                    entity_by_id.get(override.entity_id) or {"entity_id": override.entity_id},
-                )
-
-            mapping = sources.resolve_mapping(device.kind, list(members.values()), states, overrides)
-            row_id = db.upsert_device(
-                self._conn,
-                kind=device.kind,
-                name=name,
-                ha_device_id=device.ha_device_id,
-                config=mapping.as_config(),
+            overrides.setdefault(target, {})[override.entity_id] = override.metric
+            members[target].setdefault(
+                override.entity_id,
+                entity_by_id.get(override.entity_id) or {"entity_id": override.entity_id},
             )
+
+        detections: dict[str, sources.Detection] = {}
+        for device_id, entry in registry.items():
+            detection = sources.detect(list(members[device_id].values()), states, overrides.get(device_id))
+            detections[device_id] = detection
+            parent = registry.get(entry.get("via_device_id") or "")
+            plan.candidates.append(
+                {
+                    "id": device_id,
+                    "name": _device_name(entry),
+                    "manufacturer": entry.get("manufacturer") or "",
+                    "model": entry.get("model") or "",
+                    "via": _device_name(parent) if parent else "",
+                    "kind": detection.kind,
+                    "reason": detection.reason,
+                    "config": detection.mapping.as_config() if detection.mapping else None,
+                }
+            )
+
+        for row in db.list_devices(self._conn, watched=True):
+            device_id = row["ha_device_id"]
+            entry = registry.get(device_id)
+            if entry is None:
+                note = "This device is no longer in Home Assistant."
+                _LOG.error("%s (%s): %s", row["name"], device_id, note)
+                plan.notes[device_id] = note
+                continue
+            name = _device_name(entry)
+            detection = detections[device_id]
+            if not detection.supported:
+                note = f"Not supported any more: {detection.reason}."
+                _LOG.error("%s: %s", name, note)
+                plan.notes[device_id] = note
+                db.update_device(self._conn, row["id"], name=name, config={"problems": [detection.reason]})
+                continue
+            mapping = detection.mapping
+            db.update_device(self._conn, row["id"], name=name, config=mapping.as_config(), kind=detection.kind)
             for metric, entity_id in sorted(mapping.metrics.items()):
                 _LOG.info("%s: %s <- %s", name, metric, entity_id)
             for entity_id in mapping.unmapped:
                 _LOG.warning("%s: could not map %s to a metric", name, entity_id)
-            for problem in mapping.problems:
-                _LOG.error("%s: %s", name, problem)
-            if not mapping.usable:
-                plan.notes[device.ha_device_id] = "; ".join(mapping.problems)
-                continue
-            watched = _Watched(row_id, name, sources.GROUPERS[device.kind](mapping.metrics))
+            watched = _Watched(row["id"], name, sources.GROUPERS[detection.kind](mapping.metrics))
             plan.watched.append(watched)
             for entity_id in watched.grouper.entity_ids:
                 plan.by_entity.setdefault(entity_id, []).append(watched)
 
-        for override in self._config.overrides:
-            if not any(override.entity_id in w.grouper.entity_ids for w in plan.watched) and override.metric != "ignore":
-                _LOG.warning(
-                    "entity_overrides: %s does not belong to a watched device; add device_id",
-                    override.entity_id,
-                )
-        if not self._config.devices:
-            _LOG.warning("No devices configured; nothing will be ingested")
+        if not plan.watched:
+            _LOG.warning("No devices are watched; choose them on the app's Devices page")
         return plan
 
     async def _follow(self, session: HaSession, plan: _Plan, stop: asyncio.Event) -> None:
         stopped = asyncio.create_task(stop.wait())
+        resync_requested = asyncio.create_task(self._resync.wait())
         next_ping = self._clock() + PING_INTERVAL
         resync_at: float | None = None
         try:
             while not stop.is_set():
+                if resync_requested.done():
+                    raise _Resync
                 now = self._clock()
                 for watched in plan.watched:
                     self._store(watched, watched.grouper.flush(now))
@@ -241,7 +305,11 @@ class Ingestor:
                 timeout = max(0.0, min(deadlines) - self._clock())
 
                 getter = asyncio.create_task(session.events.get())
-                done, _ = await asyncio.wait({getter, stopped}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(
+                    {getter, stopped, resync_requested},
+                    timeout=timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
                 if getter not in done:
                     getter.cancel()
                     continue
@@ -266,6 +334,7 @@ class Ingestor:
                         resync_at = self._clock() + RESYNC_DELAY
         finally:
             stopped.cancel()
+            resync_requested.cancel()
 
     def _store(self, watched: _Watched, readings: list[sources.Reading]) -> None:
         for reading in readings:

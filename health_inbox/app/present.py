@@ -17,9 +17,10 @@ KIND_LABELS = {
     "body_composition": "Body composition",
     "temperature": "Temperature",
 }
+# The same kinds, named as devices.
 DEVICE_KIND_LABELS = {
-    "omron_bp": "Omron blood pressure monitor",
-    "xiaomi_scale": "Xiaomi body composition scale",
+    "blood_pressure": "Blood pressure monitor",
+    "body_composition": "Scale",
     "temperature": "Temperature sensor",
 }
 METRIC_LABELS = {
@@ -45,6 +46,10 @@ METRIC_ORDER = tuple(METRIC_LABELS)
 
 def kind_label(kind: str) -> str:
     return KIND_LABELS.get(kind, kind.replace("_", " ").capitalize())
+
+
+def device_kind_label(kind: str) -> str:
+    return DEVICE_KIND_LABELS.get(kind, kind_label(kind))
 
 
 def metric_label(metric: str) -> str:

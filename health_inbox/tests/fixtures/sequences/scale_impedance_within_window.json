@@ -1,6 +1,6 @@
 {
   "description": "A weighing where the person stays on the scale: non-stabilized values, the stabilized weight, then impedance 4.8 s later.",
-  "device_kind": "xiaomi_scale",
+  "device_kind": "body_composition",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "weight": "sensor.scale_weight",

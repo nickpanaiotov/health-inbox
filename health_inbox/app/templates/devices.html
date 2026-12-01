@@ -1,0 +1,21 @@
+<h1>Devices</h1>
+
+<h2>Watched</h2>
+$watched
+
+$earlier
+
+<h2>Devices in Home Assistant</h2>
+<p class="hint">The app works out what each device is from its sensors. Pick the ones whose measurements it should collect. $as_of</p>
+<div class="toolbar">
+  <form class="inline" method="get" action="devices">
+    <label>Filter <input type="text" name="q" value="$q" autocomplete="off" placeholder="Name, maker or model"></label>
+    <button type="submit">Filter</button>
+    <a href="devices">Clear</a>
+  </form>
+  <form class="inline" method="post" action="devices">
+    <input type="hidden" name="q" value="$q">
+    <button type="submit" name="action" value="refresh">Refresh list</button>
+  </form>
+</div>
+$found

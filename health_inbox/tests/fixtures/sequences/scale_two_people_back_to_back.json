@@ -1,6 +1,6 @@
 {
   "description": "A second person steps on 7 s after the first stepped off without waiting for impedance. The impedance belongs to the second weighing only.",
-  "device_kind": "xiaomi_scale",
+  "device_kind": "body_composition",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "weight": "sensor.scale_weight",

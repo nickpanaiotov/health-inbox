@@ -1,6 +1,6 @@
 {
   "description": "The person steps off as soon as the weight settles: no impedance is ever sent.",
-  "device_kind": "xiaomi_scale",
+  "device_kind": "body_composition",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "weight": "sensor.scale_weight",

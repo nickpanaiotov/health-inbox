@@ -26,11 +26,11 @@ run:
 		DB_PATH=$(LOCAL)/fake.db OPTIONS_PATH=tests/fixtures/options.json \
 		HOST=127.0.0.1 $(PYTHON) -m app
 
-# Reads HA_URL and HA_TOKEN from .env and the devices to watch from
-# .local/options.json. Real readings end up in .local/health.db.
+# Reads HA_URL and HA_TOKEN from .env. Devices are chosen on the app's Devices
+# page; .local/options.json is only needed for entity overrides. Real
+# readings end up in .local/health.db.
 run-real:
 	@test -f .env || { echo "Create .env from .env.example first."; exit 1; }
-	@test -f $(LOCAL)/options.json || { echo "Create .local/options.json first (see README)."; exit 1; }
 	cd $(APP_DIR) && set -a && . ../.env && set +a && \
 		DB_PATH=$(LOCAL)/health.db OPTIONS_PATH=$(LOCAL)/options.json \
 		HOST=127.0.0.1 $(PYTHON) -m app

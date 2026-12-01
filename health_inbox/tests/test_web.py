@@ -18,6 +18,9 @@ from app import config as config_module
 from app import db
 from app.db import MetricValue
 from app.ingest import Status
+from unittest import mock
+
+from app import web as web_module
 from app.web import PAGE_SIZE, Request, WebApp, make_server
 from tests.fake_ha import DEFAULT_TOKEN, FakeHA
 
@@ -28,6 +31,33 @@ DEVICE_CONFIG = {
     "unmapped": [],
     "problems": [],
 }
+
+
+UNSUPPORTED_REASON = "no blood pressure, weight or temperature sensor found"
+
+
+def candidate(device_id, name, kind=None, *, maker="", model="", via="", config=None):
+    return {
+        "id": device_id,
+        "name": name,
+        "manufacturer": maker,
+        "model": model,
+        "via": via,
+        "kind": kind,
+        "reason": "" if kind else UNSUPPORTED_REASON,
+        "config": (config or {"metrics": {}}) if kind else None,
+    }
+
+
+# What ingestion publishes after reading the Home Assistant registry.
+CANDIDATES = [
+    candidate("dev-cuff", "Cuff", "blood_pressure", maker="Omron", model="HEM-7600T-E", config=DEVICE_CONFIG),
+    candidate("dev-user", "Ana", "blood_pressure", maker="Omron", model="HEM-7600T-E", via="Cuff"),
+    candidate("dev-thermo", "Thermometer", "temperature", maker="Acme", model="T1",
+              config={"metrics": {"temperature": "sensor.thermo_temperature"}}),
+    candidate("dev-plug", "Kitchen plug <b>", maker="Acme"),
+    candidate("dev-lamp", "Desk lamp"),
+]
 
 
 class WebTestCase(unittest.TestCase):
@@ -47,15 +77,22 @@ class WebTestCase(unittest.TestCase):
             host="127.0.0.1",
             port=0,
             allowed_clients=frozenset(),
-            devices=(config_module.WatchedDevice("dev-cuff", "omron_bp"), config_module.WatchedDevice("dev-new", "temperature")),
             overrides=(),
             log_level="INFO",
         )
         self.status = Status()
-        self.status.update(time_zone="Europe/Sofia", connected=True, since="2026-02-03T05:00:00+00:00")
+        self.status.update(
+            time_zone="Europe/Sofia",
+            connected=True,
+            since="2026-02-03T05:00:00+00:00",
+            candidates=CANDIDATES,
+            candidates_at="2026-02-03T05:00:01+00:00",
+        )
+        self.resyncs = []
+        self.status.set_resync_hook(lambda: self.resyncs.append(1))
         self.app = WebApp(self.config, self.status)
-        self.cuff = db.upsert_device(self.conn, kind="omron_bp", name="Cuff", ha_device_id="dev-cuff", config=DEVICE_CONFIG)
-        self.scale = db.upsert_device(self.conn, kind="xiaomi_scale", name="Old scale", ha_device_id="dev-gone", config={})
+        self.cuff = db.watch_device(self.conn, kind="blood_pressure", name="Cuff", ha_device_id="dev-cuff", config=DEVICE_CONFIG)
+        self.scale = db.watch_device(self.conn, kind="body_composition", name="Old scale", ha_device_id="dev-gone", config={})
 
     def add_bp(self, measured_at, systolic=128, diastolic=82):
         return db.insert_measurement(
@@ -306,20 +343,23 @@ class PeoplePageTests(WebTestCase):
 
 
 class SettingsPageTests(WebTestCase):
-    def test_settings_lists_devices_mapping_and_status(self):
-        self.add_bp("2026-02-01T06:00:00+00:00")
-        self.status.update(device_notes={"dev-new": "device not found in the Home Assistant device registry"})
+    def test_settings_shows_status_recorder_list_and_export(self):
         html = self.text(self.get("settings"))
         for expected in ("http://ha.invalid:8123", "Connected since 2026-02-03 07:00", "Europe/Sofia",
-                         "Cuff", "Omron blood pressure monitor", "sensor.cuff_systolic", "dev-cuff",
-                         "device not found in the Home Assistant device registry",
-                         "Old scale", "No longer in the app options",
-                         "sensor.cuff_pulse_pressure: derived by the integration",
+                         "2 watched devices", 'href="devices"',
                          "      - sensor.cuff_pulse_pressure\n", "      - sensor.cuff_measured_at\n",
                          'href="purge"', 'href="health.db"', 'href="export.csv?person=all"'):
             self.assertIn(expected, html)
         self.assertNotIn(DEFAULT_TOKEN, html)
         self.assertNotIn("      - sensor.cuff_rssi", html)  # diagnostics hold no health data
+
+    def test_recorder_list_covers_watched_devices_only(self):
+        db.unwatch_device(self.conn, "dev-cuff")
+        html = self.text(self.get("settings"))
+        self.assertIn("1 watched device.", html)
+        self.assertNotIn("sensor.cuff_systolic", html)
+        self.assertIn("Nothing to purge until a device is watched.", html)
+        self.assertIn("No device is watched yet.", self.text(self.follow(self.get("purge"))))
 
     def test_disconnected_status_shows_the_last_error(self):
         self.status.update(connected=False, last_error="cannot connect: refused", time_zone=None)
@@ -343,6 +383,120 @@ class SettingsPageTests(WebTestCase):
         page = self.follow(self.post("purge", {"confirm": "yes"}))  # ha.invalid does not resolve
         self.assertIn("Purge failed: cannot reach Home Assistant", self.text(page))
         self.assertNotIn(DEFAULT_TOKEN, self.text(page))
+
+
+class DevicesPageTests(WebTestCase):
+    def devices(self):
+        return {row["ha_device_id"]: row for row in db.list_devices(self.conn)}
+
+    def test_watched_devices_show_their_mapping(self):
+        self.status.update(device_notes={"dev-gone": "This device is no longer in Home Assistant."})
+        html = self.text(self.get("devices"))
+        watched = html[html.index("<h2>Watched</h2>") : html.index("<h2>Devices in Home Assistant</h2>")]
+        for expected in ("Cuff", "Blood pressure monitor", "dev-cuff", "sensor.cuff_systolic",
+                         "sensor.cuff_pulse_pressure: derived by the integration",
+                         "Old scale", "Scale", "This device is no longer in Home Assistant.",
+                         'value="unwatch">Stop watching</button>'):
+            self.assertIn(expected, watched)
+        self.assertNotIn("No longer watched", html)
+
+    def test_home_assistant_devices_are_listed_with_their_detected_type(self):
+        html = self.text(self.get("devices"))
+        found = html[html.index("<h2>Devices in Home Assistant</h2>") :]
+        supported, unsupported = found.split("<details", 1)
+        # Supported devices first: blood pressure before temperature, then by name.
+        self.assertLess(supported.index("Ana"), supported.index("Cuff"))
+        self.assertLess(supported.index("Cuff"), supported.index("Thermometer"))
+        self.assertIn("Omron HEM-7600T-E · part of Cuff", supported)
+        self.assertIn("Temperature sensor", supported)
+        # One that is watched already says so instead of offering a button.
+        self.assertEqual(supported.count('value="watch">Watch</button>'), 2)
+        self.assertIn('<span class="state ok">Watched</span>', supported)
+        self.assertNotIn('value="dev-cuff"', supported)
+        self.assertIn("As of 2026-02-03 07:00.", html)
+        # Unsupported devices are named as such, folded away, with no button.
+        self.assertTrue(unsupported.startswith("><summary>2 devices the app does not support</summary>"))
+        self.assertIn("Kitchen plug &lt;b&gt;", unsupported)
+        self.assertEqual(unsupported.count(f"Unsupported <span class=\"hint\">({UNSUPPORTED_REASON})</span>"), 2)
+        self.assertNotIn("<button", unsupported)
+        self.assertNotIn("<b>", html)
+
+    def test_filter_finds_a_device_and_says_when_it_is_unsupported(self):
+        html = self.text(self.get("devices?q=PLUG"))
+        self.assertIn("No supported device found for this filter.", html)
+        self.assertIn("<details open><summary>1 device the app does not support</summary>", html)
+        self.assertIn("Kitchen plug", html)
+        self.assertNotIn("Desk lamp", html)
+        self.assertIn('name="q" value="PLUG"', html)
+        html = self.text(self.get("devices?q=acme"))  # the maker is searched too
+        found = html[html.index("<h2>Devices in Home Assistant</h2>") :]
+        self.assertIn("Thermometer", found.split("<details", 1)[0])
+        self.assertNotIn("Ana", found)
+
+    def test_before_the_first_connection(self):
+        self.status.update(candidates=None, candidates_at=None, connected=False)
+        html = self.text(self.get("devices"))
+        self.assertIn("The list appears once the app has connected to Home Assistant.", html)
+        self.assertIn("Cuff", html)  # the watch list itself comes from the database
+
+    def test_nothing_watched_yet(self):
+        db.unwatch_device(self.conn, "dev-cuff")
+        db.unwatch_device(self.conn, "dev-gone")
+        html = self.text(self.get("devices"))
+        self.assertIn("No devices are watched yet. Choose them from the list below.", html)
+        self.assertEqual(html.count('value="watch">Watch</button>'), 3)
+
+    def test_watch_a_supported_device(self):
+        response = self.post("devices", {"action": "watch", "id": "dev-thermo", "q": "therm"})
+        self.assertTrue(dict(response.headers)["Location"].startswith("devices?q=therm&msg="))
+        page = self.follow(response)
+        self.assertIn("Now watching Thermometer.", self.text(page))
+        row = self.devices()["dev-thermo"]
+        self.assertEqual((row["name"], row["kind"], row["watched"]), ("Thermometer", "temperature", 1))
+        self.assertEqual(json.loads(row["config"])["metrics"], {"temperature": "sensor.thermo_temperature"})
+        self.assertEqual(len(self.resyncs), 1)  # ingestion is told to pick it up
+        self.assertIn("sensor.thermo_temperature", self.text(self.get("devices")))
+
+    def test_an_unsupported_device_is_refused_and_named_as_such(self):
+        page = self.follow(self.post("devices", {"action": "watch", "id": "dev-plug"}))
+        self.assertIn(f"Kitchen plug &lt;b&gt; is not supported: {UNSUPPORTED_REASON}.", self.text(page))
+        self.assertNotIn("dev-plug", self.devices())
+        page = self.follow(self.post("devices", {"action": "watch", "id": "dev-missing"}))
+        self.assertIn("That device is not in Home Assistant", self.text(page))
+        self.assertEqual(self.resyncs, [])
+
+    def test_stop_watching_keeps_measurements(self):
+        self.add_weight("2026-02-01T06:00:00+00:00")
+        page = self.follow(self.post("devices", {"action": "unwatch", "id": "dev-gone"}))
+        html = self.text(page)
+        self.assertIn("Stopped watching Old scale. Its measurements are kept.", html)
+        self.assertEqual(self.devices()["dev-gone"]["watched"], 0)
+        earlier = html[html.index("<h2>No longer watched</h2>") : html.index("<h2>Devices in Home Assistant</h2>")]
+        self.assertIn("Old scale", earlier)
+        self.assertIn('value="watch">Watch again</button>', earlier)
+        self.assertEqual(len(self.row_ids(self.get("?person=all"))), 1)
+        self.assertEqual(len(self.resyncs), 1)
+
+    def test_stop_watching_a_device_without_measurements_forgets_it(self):
+        page = self.follow(self.post("devices", {"action": "unwatch", "id": "dev-cuff"}))
+        self.assertIn("Stopped watching Cuff.", self.text(page))
+        self.assertNotIn("measurements are kept", self.text(page))
+        self.assertNotIn("dev-cuff", self.devices())
+        page = self.follow(self.post("devices", {"action": "unwatch", "id": "dev-cuff"}))
+        self.assertIn("That device is not being watched.", self.text(page))
+        self.assertIn("Unknown action.", self.text(self.follow(self.post("devices", {"action": "explode"}))))
+
+    def test_refresh_waits_for_a_new_list(self):
+        self.status.set_resync_hook(lambda: self.status.update(candidates_at="2026-02-03T05:10:00+00:00"))
+        page = self.follow(self.post("devices", {"action": "refresh"}))
+        self.assertIn("Device list refreshed.", self.text(page))
+        self.assertIn("As of 2026-02-03 07:10.", self.text(page))
+
+    def test_refresh_gives_up_when_home_assistant_does_not_answer(self):
+        with mock.patch.object(web_module, "REFRESH_WAIT_SECONDS", 0.25):
+            page = self.follow(self.post("devices", {"action": "refresh"}))
+        self.assertIn("Home Assistant has not answered yet.", self.text(page))
+        self.assertEqual(len(self.resyncs), 1)
 
 
 class PurgeAgainstFakeHaTests(unittest.IsolatedAsyncioTestCase):
@@ -392,7 +546,7 @@ class HttpServerTests(WebTestCase):
     def test_pages_over_http_with_relative_links_only(self):
         self.add_bp("2026-02-01T06:00:00+00:00")
         base = self.serve()
-        for path in ("/", "/?person=all", "/people", "/settings", "/purge", "/measurement?id=1"):
+        for path in ("/", "/?person=all", "/people", "/devices", "/settings", "/purge", "/measurement?id=1"):
             with urllib.request.urlopen(base + path) as response:
                 html = response.read().decode("utf-8")
                 self.assertEqual(response.status, 200)
