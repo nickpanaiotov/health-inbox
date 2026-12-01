@@ -111,15 +111,13 @@ differs between the two modes.
 | `HA_URL` | `http://supervisor/core` | Base URL. The WebSocket URL is derived from it (`…/api/websocket`). |
 | `HA_TOKEN` | `$SUPERVISOR_TOKEN` | Access token. |
 | `DB_PATH` | `/data/health.db` | Database file. |
-| `OPTIONS_PATH` | `/data/options.json` | The app options (`entity_overrides`, `log_level`). A missing file means the defaults. |
+| `OPTIONS_PATH` | `/data/options.json` | The app options, which hold only `log_level`. A missing file means the default. |
 | `HOST`, `PORT` | `0.0.0.0`, `8099` | Where the UI listens. |
 | `ALLOWED_CLIENTS` | empty (anyone) | Comma-separated client addresses allowed to use the UI. `run.sh` sets it to the ingress address `172.30.32.2`. |
 
 1. Copy `.env.example` to `.env` and put a long-lived access token in it.
 2. Run `make run-real` and choose the devices on the app's Devices page.
    Real readings go to `.local/health.db`.
-3. Only if you need entity overrides: write them to `.local/options.json`,
-   in the same shape as `health_inbox/tests/fixtures/options.json`.
 
 **Secrets and real data.** The token is full access to Home Assistant. It
 lives only in `.env`, which is ignored by git, and the app never logs it.
@@ -150,8 +148,8 @@ app's Devices page with a Watch button.
 **A device from another integration that measures the same thing** (another
 brand of scale, say) is usually detected as well, because entities are also
 matched by the `weight` and `temperature` device classes and by the usual
-endings of entity IDs. If it is listed as unsupported, `entity_overrides` in
-the app options names its entities. The table in
+endings of entity IDs. If it is listed as unsupported, its Sensors page in
+the app lets the user say what each sensor is, from menus. The table in
 [`DOCS.md`](health_inbox/DOCS.md) says what each kind expects of a device.
 To support an integration's own keys out of the box, add them to that
 kind's rule table in `app/sources.py`.
@@ -167,7 +165,9 @@ All paths are inside `health_inbox/`.
    for one metric: by translation key, by a fragment of the unique ID, or by
    the end of the entity ID. Use them for the new kind in `resolve_mapping`,
    and list the metrics the kind cannot work without in `REQUIRED_METRICS`:
-   a device is of this kind when all of them are found. Take the keys from
+   a device is of this kind when all of them are found. Add the kind's
+   metrics to `KIND_METRICS`, which fills the menus of the Sensors page.
+   Take the keys from
    the integration's source instead of guessing entity IDs. Entities that
    are not ingested but hold the same health values, such as derived
    sensors, go into the mapping's `related` list, which puts them in the
