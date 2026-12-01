@@ -1,0 +1,78 @@
+{
+  "description": "The timestamp changes while systolic is unknown: the reading is skipped rather than stored half empty.",
+  "device_kind": "omron_bp",
+  "start": "2026-02-03T06:10:00+00:00",
+  "metrics": {
+    "measured_at": "sensor.cuff_measured_at",
+    "systolic": "sensor.cuff_systolic",
+    "diastolic": "sensor.cuff_diastolic",
+    "pulse": "sensor.cuff_pulse",
+    "irregular_pulse": "binary_sensor.cuff_irregular_pulse",
+    "body_movement": "binary_sensor.cuff_body_movement",
+    "cuff_fit": "binary_sensor.cuff_cuff_fit"
+  },
+  "steps": [
+    {
+      "at": 0,
+      "snapshot": [
+        {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "82",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "64",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      ]
+    },
+    {
+      "at": 1,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "unknown",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:09:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    }
+  ],
+  "expect": []
+}

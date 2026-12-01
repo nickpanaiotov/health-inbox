@@ -1,0 +1,81 @@
+[
+  {
+    "after": 0,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_weight_non_stabilized",
+        "state": {
+          "$rand": [
+            40,
+            60,
+            2
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "kg",
+          "device_class": "weight",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  },
+  {
+    "after": 1,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_weight_non_stabilized",
+        "state": {
+          "$rand": [
+            69,
+            73,
+            2
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "kg",
+          "device_class": "weight",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  },
+  {
+    "after": 1.5,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_weight",
+        "state": {
+          "$rand": [
+            69,
+            73,
+            2
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "kg",
+          "device_class": "weight",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  },
+  {
+    "after": 4,
+    "changes": [
+      {
+        "entity_id": "sensor.mi_body_composition_scale_5ab3_impedance",
+        "state": {
+          "$rand": [
+            470,
+            540,
+            0
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "Ω",
+          "state_class": "measurement"
+        }
+      }
+    ]
+  }
+]

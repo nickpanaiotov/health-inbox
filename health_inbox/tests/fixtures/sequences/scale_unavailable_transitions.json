@@ -1,0 +1,153 @@
+{
+  "description": "Home Assistant restarts: the weight goes unavailable and comes back with the old value under a new last_changed. That reading is marked uncertain so the database layer can recognise it. A later real weighing is certain.",
+  "device_kind": "xiaomi_scale",
+  "start": "2026-02-03T06:10:00+00:00",
+  "metrics": {
+    "weight": "sensor.scale_weight",
+    "impedance": "sensor.scale_impedance"
+  },
+  "steps": [
+    {
+      "at": 2.0,
+      "event": {
+        "entity_id": "sensor.scale_weight",
+        "old_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "70.25",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-02T06:10:00+00:00",
+          "last_updated": "2026-02-02T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "72.4",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:10:02+00:00",
+          "last_updated": "2026-02-03T06:10:02+00:00"
+        }
+      }
+    },
+    {
+      "at": 100,
+      "event": {
+        "entity_id": "sensor.scale_weight",
+        "old_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "72.4",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:10:02+00:00",
+          "last_updated": "2026-02-03T06:10:02+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 160,
+      "event": {
+        "entity_id": "sensor.scale_weight",
+        "old_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "72.4",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:12:40+00:00",
+          "last_updated": "2026-02-03T06:12:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 500,
+      "event": {
+        "entity_id": "sensor.scale_weight",
+        "old_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "72.4",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:12:40+00:00",
+          "last_updated": "2026-02-03T06:12:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.scale_weight",
+          "state": "71.95",
+          "attributes": {
+            "unit_of_measurement": "kg",
+            "device_class": "weight"
+          },
+          "last_changed": "2026-02-03T06:18:20+00:00",
+          "last_updated": "2026-02-03T06:18:20+00:00"
+        }
+      }
+    }
+  ],
+  "expect": [
+    {
+      "measured_at": "2026-02-03T06:10:02+00:00",
+      "source_key": "2026-02-03T06:10:02+00:00",
+      "uncertain": false,
+      "primary_num": 72.4,
+      "values": {
+        "weight": [
+          72.4,
+          "kg"
+        ]
+      }
+    },
+    {
+      "measured_at": "2026-02-03T06:12:40+00:00",
+      "source_key": "2026-02-03T06:12:40+00:00",
+      "uncertain": true,
+      "primary_num": 72.4,
+      "values": {
+        "weight": [
+          72.4,
+          "kg"
+        ]
+      }
+    },
+    {
+      "measured_at": "2026-02-03T06:18:20+00:00",
+      "source_key": "2026-02-03T06:18:20+00:00",
+      "uncertain": false,
+      "primary_num": 71.95,
+      "values": {
+        "weight": [
+          71.95,
+          "kg"
+        ]
+      }
+    }
+  ]
+}

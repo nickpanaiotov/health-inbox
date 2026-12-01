@@ -1,0 +1,708 @@
+{
+  "description": "The integration reloads: every sensor goes unavailable and comes back with the same reading (no new measurement). Later the sensors are unknown and a genuinely new reading arrives straight out of unknown: it is stored, because the cuff timestamp makes it safe.",
+  "device_kind": "omron_bp",
+  "start": "2026-02-03T06:10:00+00:00",
+  "metrics": {
+    "measured_at": "sensor.cuff_measured_at",
+    "systolic": "sensor.cuff_systolic",
+    "diastolic": "sensor.cuff_diastolic",
+    "pulse": "sensor.cuff_pulse",
+    "irregular_pulse": "binary_sensor.cuff_irregular_pulse",
+    "body_movement": "binary_sensor.cuff_body_movement",
+    "cuff_fit": "binary_sensor.cuff_cuff_fit"
+  },
+  "steps": [
+    {
+      "at": 0.0,
+      "event": {
+        "entity_id": "sensor.cuff_systolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "119",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T05:10:00+00:00",
+          "last_updated": "2026-02-03T05:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "128",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 0.01,
+      "event": {
+        "entity_id": "sensor.cuff_diastolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "77",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T05:10:00+00:00",
+          "last_updated": "2026-02-03T05:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "82",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 0.02,
+      "event": {
+        "entity_id": "sensor.cuff_pulse",
+        "old_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "62",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T05:10:00+00:00",
+          "last_updated": "2026-02-03T05:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "64",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 0.03,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T07:05:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T05:10:00+00:00",
+          "last_updated": "2026-02-03T05:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:09:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 0.04,
+      "event": {
+        "entity_id": "binary_sensor.cuff_irregular_pulse",
+        "old_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "off",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T05:10:00+00:00",
+          "last_updated": "2026-02-03T05:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "on",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 100.0,
+      "event": {
+        "entity_id": "sensor.cuff_systolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "128",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 100.01,
+      "event": {
+        "entity_id": "sensor.cuff_diastolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "82",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 100.02,
+      "event": {
+        "entity_id": "sensor.cuff_pulse",
+        "old_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "64",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 100.03,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:09:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "unavailable",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 100.04,
+      "event": {
+        "entity_id": "binary_sensor.cuff_irregular_pulse",
+        "old_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "on",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:10:00+00:00",
+          "last_updated": "2026-02-03T06:10:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "unavailable",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 200.0,
+      "event": {
+        "entity_id": "sensor.cuff_systolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "128",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        }
+      }
+    },
+    {
+      "at": 200.01,
+      "event": {
+        "entity_id": "sensor.cuff_diastolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "82",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        }
+      }
+    },
+    {
+      "at": 200.02,
+      "event": {
+        "entity_id": "sensor.cuff_pulse",
+        "old_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "unavailable",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "64",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        }
+      }
+    },
+    {
+      "at": 200.03,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "unavailable",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:09:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        }
+      }
+    },
+    {
+      "at": 200.04,
+      "event": {
+        "entity_id": "binary_sensor.cuff_irregular_pulse",
+        "old_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "unavailable",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:11:40+00:00",
+          "last_updated": "2026-02-03T06:11:40+00:00"
+        },
+        "new_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "on",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        }
+      }
+    },
+    {
+      "at": 300.0,
+      "event": {
+        "entity_id": "sensor.cuff_systolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "128",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 300.01,
+      "event": {
+        "entity_id": "sensor.cuff_diastolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "82",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 300.02,
+      "event": {
+        "entity_id": "sensor.cuff_pulse",
+        "old_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "64",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 300.03,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:09:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "unknown",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 300.04,
+      "event": {
+        "entity_id": "binary_sensor.cuff_irregular_pulse",
+        "old_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "on",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:13:20+00:00",
+          "last_updated": "2026-02-03T06:13:20+00:00"
+        },
+        "new_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "unknown",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        }
+      }
+    },
+    {
+      "at": 400.0,
+      "event": {
+        "entity_id": "sensor.cuff_systolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_systolic",
+          "state": "124",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T06:16:40+00:00",
+          "last_updated": "2026-02-03T06:16:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 400.01,
+      "event": {
+        "entity_id": "sensor.cuff_diastolic",
+        "old_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_diastolic",
+          "state": "80",
+          "attributes": {
+            "unit_of_measurement": "mmHg",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T06:16:40+00:00",
+          "last_updated": "2026-02-03T06:16:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 400.02,
+      "event": {
+        "entity_id": "sensor.cuff_pulse",
+        "old_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "unknown",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_pulse",
+          "state": "67",
+          "attributes": {
+            "unit_of_measurement": "bpm",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T06:16:40+00:00",
+          "last_updated": "2026-02-03T06:16:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 400.03,
+      "event": {
+        "entity_id": "sensor.cuff_measured_at",
+        "old_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "unknown",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "truread_average"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "sensor.cuff_measured_at",
+          "state": "2026-02-03T08:16:00+02:00",
+          "attributes": {
+            "device_class": "timestamp",
+            "measurement_type": "single"
+          },
+          "last_changed": "2026-02-03T06:16:40+00:00",
+          "last_updated": "2026-02-03T06:16:40+00:00"
+        }
+      }
+    },
+    {
+      "at": 400.04,
+      "event": {
+        "entity_id": "binary_sensor.cuff_irregular_pulse",
+        "old_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "unknown",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:15:00+00:00",
+          "last_updated": "2026-02-03T06:15:00+00:00"
+        },
+        "new_state": {
+          "entity_id": "binary_sensor.cuff_irregular_pulse",
+          "state": "off",
+          "attributes": {
+            "device_class": "problem"
+          },
+          "last_changed": "2026-02-03T06:16:40+00:00",
+          "last_updated": "2026-02-03T06:16:40+00:00"
+        }
+      }
+    }
+  ],
+  "expect": [
+    {
+      "measured_at": "2026-02-03T06:09:00+00:00",
+      "source_key": "2026-02-03T06:09:00+00:00",
+      "uncertain": false,
+      "primary_num": null,
+      "values": {
+        "systolic": [
+          128,
+          "mmHg"
+        ],
+        "diastolic": [
+          82,
+          "mmHg"
+        ],
+        "pulse": [
+          64,
+          "bpm"
+        ],
+        "measurement_type": "truread_average",
+        "irregular_pulse": [
+          1,
+          null
+        ]
+      }
+    },
+    {
+      "measured_at": "2026-02-03T06:16:00+00:00",
+      "source_key": "2026-02-03T06:16:00+00:00",
+      "uncertain": false,
+      "primary_num": null,
+      "values": {
+        "systolic": [
+          124,
+          "mmHg"
+        ],
+        "diastolic": [
+          80,
+          "mmHg"
+        ],
+        "pulse": [
+          67,
+          "bpm"
+        ],
+        "measurement_type": "single",
+        "irregular_pulse": [
+          0,
+          null
+        ]
+      }
+    }
+  ]
+}

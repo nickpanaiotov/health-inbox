@@ -1,0 +1,21 @@
+[
+  {
+    "after": 0,
+    "changes": [
+      {
+        "entity_id": "sensor.thermometer_temperature",
+        "state": {
+          "$rand": [
+            36.2,
+            38.4,
+            1
+          ]
+        },
+        "attributes": {
+          "unit_of_measurement": "°C",
+          "device_class": "temperature"
+        }
+      }
+    ]
+  }
+]

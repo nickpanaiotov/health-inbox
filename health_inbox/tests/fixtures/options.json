@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {
+      "device_id": "fake0omron0device0000000000000001",
+      "kind": "omron_bp"
+    },
+    {
+      "device_id": "fake0scale0device0000000000000002",
+      "kind": "xiaomi_scale"
+    },
+    {
+      "device_id": "fake0thermo0device000000000000003",
+      "kind": "temperature",
+      "name": "Thermometer"
+    }
+  ],
+  "entity_overrides": [],
+  "log_level": "info"
+}

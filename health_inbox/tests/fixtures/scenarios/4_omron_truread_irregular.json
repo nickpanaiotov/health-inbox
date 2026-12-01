@@ -1,0 +1,138 @@
+[
+  {
+    "after": 0,
+    "changes": [
+      {
+        "entity_id": "binary_sensor.hem_7600t_e_21e8_connection",
+        "state": "on",
+        "attributes": {
+          "device_class": "connectivity"
+        }
+      }
+    ]
+  },
+  {
+    "after": 6,
+    "changes": [
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_systolic",
+        "state": {
+          "$rand": [
+            108,
+            142,
+            0
+          ]
+        },
+        "attributes": {
+          "measurement_type": "truread_average",
+          "unit_of_measurement": "mmHg"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_diastolic",
+        "state": {
+          "$rand": [
+            68,
+            92,
+            0
+          ]
+        },
+        "attributes": {
+          "measurement_type": "truread_average",
+          "unit_of_measurement": "mmHg"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_pulse",
+        "state": {
+          "$rand": [
+            55,
+            85,
+            0
+          ]
+        },
+        "attributes": {
+          "measurement_type": "truread_average",
+          "unit_of_measurement": "bpm",
+          "device_class": "heart_rate"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_pulse_pressure",
+        "state": {
+          "$rand": [
+            35,
+            55,
+            0
+          ]
+        },
+        "attributes": {
+          "measurement_type": "truread_average",
+          "unit_of_measurement": "mmHg"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_estimated_map",
+        "state": {
+          "$rand": [
+            85,
+            105,
+            1
+          ]
+        },
+        "attributes": {
+          "measurement_type": "truread_average",
+          "unit_of_measurement": "mmHg"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_measured_at",
+        "state": "$now",
+        "attributes": {
+          "measurement_type": "truread_average",
+          "device_class": "timestamp"
+        }
+      },
+      {
+        "entity_id": "binary_sensor.hem_7600t_e_21e8_irregular_pulse",
+        "state": "on",
+        "attributes": {
+          "device_class": "problem"
+        }
+      },
+      {
+        "entity_id": "binary_sensor.hem_7600t_e_21e8_body_movement",
+        "state": "off",
+        "attributes": {
+          "device_class": "problem"
+        }
+      },
+      {
+        "entity_id": "binary_sensor.hem_7600t_e_21e8_cuff_fit",
+        "state": "off",
+        "attributes": {
+          "device_class": "problem"
+        }
+      },
+      {
+        "entity_id": "sensor.hem_7600t_e_21e8_last_readout",
+        "state": "$now",
+        "attributes": {
+          "device_class": "timestamp"
+        }
+      }
+    ]
+  },
+  {
+    "after": 1,
+    "changes": [
+      {
+        "entity_id": "binary_sensor.hem_7600t_e_21e8_connection",
+        "state": "off",
+        "attributes": {
+          "device_class": "connectivity"
+        }
+      }
+    ]
+  }
+]
