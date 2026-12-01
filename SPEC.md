@@ -53,6 +53,7 @@ README.md              # overview, install, development
 SPEC.md                # this file
 Makefile               # test, fake-ha, run, run-real, image, run-image
 .env.example           # HA_URL and HA_TOKEN for running against the real HA
+assets/                # icon.svg and logo.svg, the sources of the two PNGs below
 health_inbox/
   config.yaml          # app manifest: ingress, homeassistant_api, options schema
   Dockerfile
@@ -60,6 +61,8 @@ health_inbox/
   DOCS.md              # user documentation (the app's Documentation tab)
   CHANGELOG.md
   translations/en.yaml # labels for the options form
+  icon.png             # 256x256, shown in the app store and on the app page
+  logo.png             # 500x200, transparent, shown on the app page
   app/
     __main__.py        # starts web server + ingestion task
     config.py          # environment variables and options
@@ -286,7 +289,6 @@ Milestone 1 is done when a real cuff measurement appears in the table within a f
 - Every metric of the real cuff and scale mapped on the Settings page.
 - A real cuff reading arriving complete within the 2 s settle window.
 - hass-omron's behaviour after an HA restart with its entities excluded from the recorder.
-- An app icon and logo (`icon.png`, `logo.png`); none is included.
 
 ## Later (not part of this build)
 

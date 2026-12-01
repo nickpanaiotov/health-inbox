@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 200" width="500" height="200" role="img" aria-label="Health Inbox">
+  <!-- The icon at half size, then the name. Transparent background: the blue
+       reads on both the light and the dark Home Assistant theme. -->
+  <g transform="translate(24 36) scale(0.5)">
+    <rect width="256" height="256" rx="56" fill="#1976d2"/>
+    <path d="M62 150v30a18 18 0 0 0 18 18h96a18 18 0 0 0 18-18v-30"
+          fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M128 168C128 168 76 134 76 96C76 76 91 62 108 62C118 62 125 67 128 74C131 67 138 62 148 62C165 62 180 76 180 96C180 134 128 168 128 168Z"
+          fill="#fff"/>
+    <path d="M74 106h32l10-18 13 38 10-26 5 6h38"
+          fill="none" stroke="#1976d2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="176" y="117" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="47" font-weight="600"
+        letter-spacing="-0.5" fill="#1976d2">Health Inbox</text>
+</svg>
