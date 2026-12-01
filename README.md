@@ -23,7 +23,8 @@ URL. Then install **Health Inbox**.
 folder into `/local_apps` on the Home Assistant machine (Samba or SSH app),
 then **Check for updates** in the app store.
 
-Then follow [`DOCS.md`](health_inbox/DOCS.md) to configure the devices.
+Then open the app and choose the devices on its Devices page, as described
+in [`DOCS.md`](health_inbox/DOCS.md).
 
 ## Design in one page
 
@@ -54,8 +55,8 @@ health_inbox/
     db.py            schema, migrations, queries
     ws.py            WebSocket client (and the server the fake HA uses)
     ha.py            Home Assistant WebSocket session and REST call
-    ingest.py        subscription, mapping, catch-up, reconnect
-    sources.py       per-kind entity mapping and grouping rules
+    ingest.py        subscription, device list, catch-up, reconnect
+    sources.py       per-kind detection, entity mapping and grouping rules
     present.py       summaries and derived figures
     render.py, web.py, templates/, static/
   tests/
@@ -87,7 +88,9 @@ In another:
 make run
 ```
 
-The UI is at <http://localhost:8099>. Its database is `.local/fake.db`.
+The UI is at <http://localhost:8099>. Open **Devices** and press **Watch** on
+the fake cuff, scale and thermometer; their readings then arrive as the fake
+replays its scenarios. The database is `.local/fake.db`.
 
 ### Against the real Home Assistant
 
@@ -100,14 +103,15 @@ differs between the two modes.
 | `HA_URL` | `http://supervisor/core` | Base URL. The WebSocket URL is derived from it (`…/api/websocket`). |
 | `HA_TOKEN` | `$SUPERVISOR_TOKEN` | Access token. |
 | `DB_PATH` | `/data/health.db` | Database file. |
-| `OPTIONS_PATH` | `/data/options.json` | The app options (`devices`, `entity_overrides`, `log_level`). |
+| `OPTIONS_PATH` | `/data/options.json` | The app options (`entity_overrides`, `log_level`). A missing file means the defaults. |
 | `HOST`, `PORT` | `0.0.0.0`, `8099` | Where the UI listens. |
 | `ALLOWED_CLIENTS` | empty (anyone) | Comma-separated client addresses allowed to use the UI. `run.sh` sets it to the ingress address `172.30.32.2`. |
 
 1. Copy `.env.example` to `.env` and put a long-lived access token in it.
-2. Write `.local/options.json` with your device IDs, in the same shape as
-   `health_inbox/tests/fixtures/options.json`.
-3. Run `make run-real`. Real readings go to `.local/health.db`.
+2. Run `make run-real` and choose the devices on the app's Devices page.
+   Real readings go to `.local/health.db`.
+3. Only if you need entity overrides: write them to `.local/options.json`,
+   in the same shape as `health_inbox/tests/fixtures/options.json`.
 
 **Secrets and real data.** The token is full access to Home Assistant. It
 lives only in `.env`, which is ignored by git, and the app never logs it.
@@ -127,40 +131,47 @@ make image
 
 ## Adding devices and new kinds of source
 
-**Another device of a kind the app knows** needs no code. Add it under
-`devices` in the app options with its Home Assistant device ID and kind. The
-app maps its entities at the next start and shows the result on the Settings
-page.
+A kind names what is measured (`blood_pressure`, `body_composition`,
+`temperature`), not a brand. The same word is the kind of a device and of
+the measurements it produces. Nobody types a kind: the app detects it from a
+device's entities.
+
+**Another device of a kind the app knows** needs no code. It shows up on the
+app's Devices page with a Watch button.
 
 **A device from another integration that measures the same thing** (another
-brand of scale, say) can usually reuse an existing kind. If the automatic
-mapping misses its entities, `entity_overrides` forces each entity to a
-metric. This works when the kind's grouping rule fits the device; the table
-in [`DOCS.md`](health_inbox/DOCS.md) says what each kind expects.
+brand of scale, say) is usually detected as well, because entities are also
+matched by the `weight` and `temperature` device classes and by the usual
+endings of entity IDs. If it is listed as unsupported, `entity_overrides` in
+the app options names its entities. The table in
+[`DOCS.md`](health_inbox/DOCS.md) says what each kind expects of a device.
+To support an integration's own keys out of the box, add them to that
+kind's rule table in `app/sources.py`.
 
 **A new kind of source** (a glucose meter, an oximeter) is a code change.
 All paths are inside `health_inbox/`.
 
-1. **Declare the kind.** Add its name to `KINDS` in `app/config.py` and to
-   the `kind` list under `schema` in `config.yaml`. Mention it in
-   `translations/en.yaml` and in the tables in `DOCS.md`.
+1. **Declare the kind.** Add its name to `KINDS` in `app/sources.py`. The
+   order of that tuple is the order in which kinds are tried when a device's
+   kind is detected, so put a more specific kind before a more general one.
 2. **Map entities to metrics.** In `app/sources.py`, add `_Rule` entries
-   like `_OMRON_RULES`. Each one says how to recognise the entity for one
-   metric: by translation key, by a fragment of the unique ID, or by the end
-   of the entity ID. Use them for the new kind in `resolve_mapping`, and
-   list the metrics the kind cannot work without in `REQUIRED_METRICS`. Take
-   the keys from the integration's source instead of guessing entity IDs.
-   Entities that are not ingested but hold the same health values, such as
-   derived sensors, go into the mapping's `related` list, which puts them in
-   the recorder exclusion and the purge.
+   like `_BLOOD_PRESSURE_RULES`. Each one says how to recognise the entity
+   for one metric: by translation key, by a fragment of the unique ID, or by
+   the end of the entity ID. Use them for the new kind in `resolve_mapping`,
+   and list the metrics the kind cannot work without in `REQUIRED_METRICS`:
+   a device is of this kind when all of them are found. Take the keys from
+   the integration's source instead of guessing entity IDs. Entities that
+   are not ingested but hold the same health values, such as derived
+   sensors, go into the mapping's `related` list, which puts them in the
+   recorder exclusion and the purge.
 3. **Write the grouping rule.** Still in `app/sources.py`, add a `Grouper`
-   subclass and register it in `GROUPERS`. Its `kind` attribute is the
-   measurement kind that gets stored, such as `blood_pressure`. `on_state`
-   receives each state change of a mapped entity and returns the readings
-   that are complete. `catch_up` receives the current states after the app
-   connects. A rule that has to wait, for a second entity or for values to
-   settle, also implements `flush` and `next_deadline`.
-   `TemperatureGrouper` is the smallest example.
+   subclass, set its `kind` attribute to the kind's name, and register it
+   under that name in `GROUPERS`. `on_state` receives each state change of a
+   mapped entity and returns the readings that are complete. `catch_up`
+   receives the current states after the app connects. A rule that has to
+   wait, for a second entity or for values to settle, also implements
+   `flush` and `next_deadline`. `TemperatureGrouper` is the smallest
+   example.
 4. **Choose the dedupe key** in that grouper. Use the device's own
    timestamp as `source_key` if it has one. Otherwise use the triggering
    entity's `last_changed`, set `primary_num` to the main value, and mark a
@@ -177,12 +188,13 @@ All paths are inside `health_inbox/`.
    folder. A file names the device kind and its metric-to-entity mapping,
    lists timed steps (an `event`, a `snapshot` for catch-up, or a `flush`),
    and gives the readings expected. To see the device in `make run`, add it
-   to the fake's `registry.json`, `states.json` and `options.json`, and give
-   it a scenario in `tests/fixtures/scenarios`. Use invented values only.
+   to the fake's `registry.json` and `states.json`, and give it a scenario
+   in `tests/fixtures/scenarios`. Use invented values only. Mention the new
+   kind in the table in `DOCS.md`.
 
 Nothing else changes. The database stores any metric without a schema
-change, and the kind filter, the detail page, the CSV export, the recorder
-list and the purge pick the new kind up on their own.
+change, and the Devices page, the kind filter, the detail page, the CSV
+export, the recorder list and the purge pick the new kind up on their own.
 
 ## What was checked, and what still needs the real system
 
@@ -216,11 +228,12 @@ Checked against the current developer docs and upstream source (December 2026):
 
 Still to do on the real system:
 
-- **Supervisor check.** Install once from `/local_apps` or the app
-  devcontainer to confirm the options form, the sidebar panel and ingress.
-- **Real entities.** Confirm on the Settings page that every metric of the
-  real cuff and scale is mapped. The registry fixture was written from the
-  integrations' source, not captured from the devices.
+- **Supervisor check.** Version 0.1.0 was installed on a real Supervisor,
+  which accepted the manifest and rendered the options form. Still to
+  confirm there: the sidebar panel and the pages behind ingress.
+- **Real entities.** Confirm on the Devices page that the real cuff and
+  scale are detected and that every metric is mapped. The registry fixture
+  was written from the integrations' source, not captured from the devices.
 - **Real event order.** With `log_level: debug` the app logs each watched
   state change (entity only, never the value), which shows the order and
   timing of a real reading.
