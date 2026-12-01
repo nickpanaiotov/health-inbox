@@ -20,8 +20,8 @@ class DbTestCase(unittest.TestCase):
         self.conn = db.connect(":memory:")
         db.migrate(self.conn)
         self.addCleanup(self.conn.close)
-        self.device = db.upsert_device(
-            self.conn, kind="omron_bp", name="Cuff", ha_device_id="dev1", config={"metrics": {}}
+        self.device = db.watch_device(
+            self.conn, kind="blood_pressure", name="Cuff", ha_device_id="dev1", config={"metrics": {}}
         )
 
     def add(self, key="2026-02-03T06:09:00+00:00", device=None, kind="blood_pressure", values=None):
@@ -42,6 +42,7 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db.MIGRATIONS))
+        self.assertEqual(len(db.MIGRATIONS), 2)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertLessEqual({"person", "device", "measurement", "value", "ingest_cursor"}, tables)
         self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
@@ -53,6 +54,31 @@ class MigrationTests(unittest.TestCase):
         db.create_person(conn, "Ana")
         self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         self.assertEqual([p["name"] for p in db.list_people(conn)], ["Ana"])
+
+    def test_version_1_database_is_upgraded(self):
+        """Version 1 stored brand names as device kinds and had no watch flag."""
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.executescript(f"BEGIN;{db.MIGRATIONS[0]}PRAGMA user_version = 1;COMMIT;")
+        for index, kind in enumerate(("omron_bp", "xiaomi_scale", "temperature")):
+            conn.execute(
+                "INSERT INTO device (kind, name, ha_device_id, config) VALUES (?, ?, ?, '{}')",
+                (kind, kind, f"dev{index}"),
+            )
+        conn.execute(
+            "INSERT INTO measurement (device_id, kind, measured_at, ingested_at, source_key) "
+            "VALUES (1, 'blood_pressure', 'a', 'b', 'c')"
+        )
+        conn.commit()
+        self.assertEqual(db.migrate(conn), 2)
+        devices = {row["ha_device_id"]: row for row in db.list_devices(conn)}
+        self.assertEqual(
+            [devices[f"dev{i}"]["kind"] for i in range(3)],
+            ["blood_pressure", "body_composition", "temperature"],
+        )
+        # Devices that were watched through the options stay watched.
+        self.assertEqual({row["watched"] for row in devices.values()}, {1})
+        self.assertEqual(devices["dev0"]["measurements"], 1)
 
     def test_database_from_a_newer_app_is_refused(self):
         conn = db.connect(":memory:")
@@ -93,14 +119,46 @@ class DedupeTests(DbTestCase):
             )
 
     def test_same_key_on_another_device_is_a_different_measurement(self):
-        other = db.upsert_device(self.conn, kind="omron_bp", name="Second", ha_device_id="dev2", config={})
+        other = db.watch_device(self.conn, kind="blood_pressure", name="Second", ha_device_id="dev2", config={})
         self.assertIsNotNone(self.add())
         self.assertIsNotNone(self.add(device=other))
 
-    def test_upsert_device_keeps_its_id(self):
-        again = db.upsert_device(self.conn, kind="omron_bp", name="Renamed", ha_device_id="dev1", config={"a": 1})
+    def test_watching_a_known_device_again_keeps_its_id(self):
+        again = db.watch_device(self.conn, kind="blood_pressure", name="Renamed", ha_device_id="dev1", config={"a": 1})
         self.assertEqual(again, self.device)
         self.assertEqual(db.list_devices(self.conn)[0]["name"], "Renamed")
+
+    def test_unwatching_keeps_a_device_that_has_measurements(self):
+        self.add()
+        self.assertTrue(db.unwatch_device(self.conn, "dev1"))
+        self.assertEqual(db.list_devices(self.conn, watched=True), [])
+        kept = db.list_devices(self.conn, watched=False)
+        self.assertEqual([(row["name"], row["measurements"]) for row in kept], [("Cuff", 1)])
+        self.assertEqual(db.count_measurements(self.conn, db.Filters(person="all")), 1)
+        self.assertFalse(db.unwatch_device(self.conn, "dev1"))  # already unwatched
+        # Watching it again reuses the row, so old and new measurements share a device.
+        self.assertEqual(
+            db.watch_device(self.conn, kind="blood_pressure", name="Cuff", ha_device_id="dev1", config={}),
+            self.device,
+        )
+        self.assertEqual(len(db.list_devices(self.conn, watched=True)), 1)
+
+    def test_unwatching_removes_a_device_without_measurements(self):
+        db.store_reading(
+            self.conn, device_id=self.device, kind="blood_pressure", measured_at="t", source_key="t", values=bp_values()
+        )
+        db.delete_measurement(self.conn, 1)
+        self.assertTrue(db.unwatch_device(self.conn, "dev1"))
+        self.assertEqual(db.list_devices(self.conn), [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ingest_cursor").fetchone()[0], 0)
+        self.assertFalse(db.unwatch_device(self.conn, "never-seen"))
+
+    def test_update_device_keeps_the_kind_when_none_is_given(self):
+        db.update_device(self.conn, self.device, name="Cuff 2", config={"problems": ["gone"]})
+        row = db.list_devices(self.conn)[0]
+        self.assertEqual((row["name"], row["kind"], row["config"]), ("Cuff 2", "blood_pressure", '{"problems": ["gone"]}'))
+        db.update_device(self.conn, self.device, name="Cuff 2", config={}, kind="temperature")
+        self.assertEqual(db.list_devices(self.conn)[0]["kind"], "temperature")
 
     def test_deleting_a_measurement_removes_its_values(self):
         measurement_id = self.add()
@@ -188,7 +246,7 @@ class PeopleTests(DbTestCase):
 class AssignAndFilterTests(DbTestCase):
     def setUp(self):
         super().setUp()
-        scale = db.upsert_device(self.conn, kind="xiaomi_scale", name="Scale", ha_device_id="dev2", config={})
+        scale = db.watch_device(self.conn, kind="body_composition", name="Scale", ha_device_id="dev2", config={})
         self.bp_old = self.add("2026-02-01T06:00:00+00:00")
         self.bp_new = self.add("2026-02-03T06:00:00+00:00")
         self.weight = self.add(

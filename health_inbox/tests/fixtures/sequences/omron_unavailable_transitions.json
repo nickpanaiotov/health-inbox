@@ -1,6 +1,6 @@
 {
   "description": "The integration reloads: every sensor goes unavailable and comes back with the same reading (no new measurement). Later the sensors are unknown and a genuinely new reading arrives straight out of unknown: it is stored, because the cuff timestamp makes it safe.",
-  "device_kind": "omron_bp",
+  "device_kind": "blood_pressure",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "measured_at": "sensor.cuff_measured_at",

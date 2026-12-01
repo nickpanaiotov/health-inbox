@@ -15,6 +15,10 @@ from tests.fake_ha import DEFAULT_TOKEN, FakeHA, load_fixture
 CUFF = "hem_7600t_e_21e8"
 SCALE = "sensor.mi_body_composition_scale_5ab3"
 THERMO = "sensor.thermometer_temperature"
+CUFF_DEVICE = "fake0omron0device0000000000000001"
+SCALE_DEVICE = "fake0scale0device0000000000000002"
+THERMO_DEVICE = "fake0thermo0device000000000000003"
+ALL_DEVICES = (CUFF_DEVICE, SCALE_DEVICE, THERMO_DEVICE)
 KG = {"unit_of_measurement": "kg", "device_class": "weight"}
 
 
@@ -44,8 +48,14 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.stop = asyncio.Event()
         self.task = None
 
+    def watch(self, *ha_device_ids):
+        """Put devices on the watch list, as the Devices page does."""
+        for ha_device_id in ha_device_ids:
+            # Name and kind are placeholders: ingestion fills in what it finds.
+            db.watch_device(self.conn, kind="temperature", name="?", ha_device_id=ha_device_id, config={})
+
     def make_config(self, token=DEFAULT_TOKEN, options=None):
-        devices, overrides = config_module.parse_options(options or load_fixture("options.json"))
+        overrides = config_module.parse_options(options or load_fixture("options.json"))
         return config_module.Config(
             ha_url=self.fake.url,
             ha_token=token,
@@ -53,12 +63,12 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
             host="127.0.0.1",
             port=0,
             allowed_clients=frozenset(),
-            devices=devices,
             overrides=overrides,
             log_level="INFO",
         )
 
-    async def start_ingestor(self, **kwargs):
+    async def start_ingestor(self, watch=ALL_DEVICES, **kwargs):
+        self.watch(*watch)
         self.status = ingest.Status()
         self.ingestor = ingest.Ingestor(self.make_config(**kwargs), self.status)
         self.task = asyncio.create_task(self.ingestor.run(self.stop))
@@ -120,6 +130,71 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(snapshot["connected"])
         self.assertEqual(snapshot["time_zone"], "Europe/Sofia")
         self.assertEqual(snapshot["device_notes"], {})
+        # Ingestion replaced the placeholders with what Home Assistant has.
+        self.assertEqual(
+            {row["ha_device_id"]: (row["name"], row["kind"]) for row in db.list_devices(self.conn)},
+            {
+                CUFF_DEVICE: ("HEM-7600T-E 21E8", "blood_pressure"),
+                SCALE_DEVICE: ("Bathroom scale", "body_composition"),
+                THERMO_DEVICE: ("Thermometer", "temperature"),
+            },
+        )
+
+    async def test_every_home_assistant_device_is_listed_with_its_detected_kind(self):
+        await self.start_ingestor(watch=())
+        await self.ready()
+        self.assertEqual(self.stored(), [])  # nothing is watched, so nothing is ingested
+        snapshot = self.status.snapshot()
+        self.assertIsNotNone(snapshot["candidates_at"])
+        found = {c["id"]: c for c in snapshot["candidates"]}
+        self.assertEqual(
+            {device_id: (c["name"], c["kind"]) for device_id, c in found.items()},
+            {
+                CUFF_DEVICE: ("HEM-7600T-E 21E8", "blood_pressure"),
+                SCALE_DEVICE: ("Bathroom scale", "body_composition"),
+                THERMO_DEVICE: ("Thermometer", "temperature"),
+                "fake0other0device": ("Unrelated plug", None),
+            },
+        )
+        self.assertEqual((found[CUFF_DEVICE]["manufacturer"], found[CUFF_DEVICE]["model"]), ("Omron", "HEM-7600T-E"))
+        self.assertEqual(found[CUFF_DEVICE]["config"]["metrics"]["systolic"], f"sensor.{CUFF}_systolic")
+        self.assertEqual(found["fake0other0device"]["reason"], "no blood pressure, weight or temperature sensor found")
+        self.assertIsNone(found["fake0other0device"]["config"])
+        self.assertEqual(self.status.candidate(SCALE_DEVICE)["name"], "Bathroom scale")
+        self.assertIsNone(self.status.candidate("nope"))
+
+    async def test_a_device_watched_while_running_is_picked_up_at_once(self):
+        await self.start_ingestor(watch=())
+        await self.ready()
+        connections = self.fake.connections
+        # What the Devices page does: write the watch list, then ask for a resync.
+        self.ingestor.ready.clear()
+        self.watch(CUFF_DEVICE)
+        self.status.request_resync()
+        await self.ready()
+        self.assertEqual(self.fake.connections, connections + 1)
+        self.assertEqual([m.kind for m in self.stored()], ["blood_pressure"])  # caught up
+        await self.take_bp("2026-02-03T06:09:00+00:00", 128, 82, 64)
+        await self.until(lambda: len(self.stored()) == 2)
+
+        # And the other way: after "stop watching", readings are no longer taken.
+        self.ingestor.ready.clear()
+        db.unwatch_device(self.conn, CUFF_DEVICE)
+        self.status.request_resync()
+        await self.ready()
+        await self.take_bp("2026-02-03T06:30:00+00:00", 120, 80, 60)
+        await asyncio.sleep(0.4)
+        self.assertEqual(len(self.stored()), 2)
+
+    async def test_sub_device_names_its_parent(self):
+        self.fake.devices.append(
+            {"id": "fake0user0subdevice", "name": "Ana", "name_by_user": None, "manufacturer": "Omron",
+             "model": "HEM-7600T-E", "via_device_id": CUFF_DEVICE}
+        )
+        await self.start_ingestor(watch=())
+        await self.ready()
+        self.assertEqual(self.status.candidate("fake0user0subdevice")["via"], "HEM-7600T-E 21E8")
+        self.assertEqual(self.status.candidate(CUFF_DEVICE)["via"], "")
 
     async def test_live_cuff_reading_is_stored_once(self):
         await self.start_ingestor()
@@ -238,25 +313,23 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("s3cret-wrong-token", repr(self.make_config(token="s3cret-wrong-token")))
         self.assertEqual(self.stored(), [])
 
-    async def test_unknown_device_and_override(self):
+    async def test_missing_device_unsupported_device_and_override(self):
         options = {
-            "devices": [
-                {"device_id": "does-not-exist", "kind": "omron_bp"},
-                {"device_id": "fake0thermo0device000000000000003", "kind": "temperature"},
-            ],
             # Wrong on purpose: treat the battery sensor as the temperature.
             "entity_overrides": [
                 {"entity_id": "sensor.thermometer_battery", "metric": "temperature"},
                 {"entity_id": THERMO, "metric": "ignore"},
             ],
         }
-        await self.start_ingestor(options=options)
+        await self.start_ingestor(watch=("does-not-exist", "fake0other0device", THERMO_DEVICE), options=options)
         await self.ready()
         notes = self.status.snapshot()["device_notes"]
-        self.assertIn("not found", notes["does-not-exist"])
+        self.assertEqual(notes["does-not-exist"], "This device is no longer in Home Assistant.")
+        self.assertIn("Not supported any more: no blood pressure", notes["fake0other0device"])
+        self.assertNotIn(THERMO_DEVICE, notes)
         reading = self.stored("temperature")[-1]  # the battery state, by override
         self.assertEqual(reading.values["temperature"].num, 88)
-        self.assertEqual([d["name"] for d in db.list_devices(self.conn)], ["Thermometer"])
+        self.assertEqual(len(self.stored()), 1)
 
     async def test_registry_change_remaps_entities(self):
         with mock.patch.object(ingest, "RESYNC_DELAY", 0.05):
@@ -273,8 +346,8 @@ class IngestTests(unittest.IsolatedAsyncioTestCase):
                 {"action": "update", "entity_id": renamed, "old_entity_id": f"sensor.{CUFF}_systolic"},
             )
             await self.ready()
-        config = json.loads(db.list_devices(self.conn)[1]["config"])
-        self.assertEqual(config["metrics"]["systolic"], renamed)
+        cuff = next(row for row in db.list_devices(self.conn) if row["ha_device_id"] == CUFF_DEVICE)
+        self.assertEqual(json.loads(cuff["config"])["metrics"]["systolic"], renamed)
 
 
 if __name__ == "__main__":

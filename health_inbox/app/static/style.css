@@ -137,5 +137,11 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .device { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 12px; }
 .device table.facts { border: 0; }
 .device details { margin-top: 8px; }
+.device-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.device-head h3 { margin: 0; }
+.toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
+td.action { text-align: right; white-space: nowrap; }
+td.action form { justify-content: flex-end; }
+details > summary { cursor: pointer; margin: 12px 0 8px; }
 .entities { columns: 2 320px; }
 .pager { display: flex; gap: 16px; align-items: center; margin-top: 8px; }

@@ -15,18 +15,7 @@ from urllib.parse import urlsplit
 
 _LOG = logging.getLogger(__name__)
 
-KINDS = ("omron_bp", "xiaomi_scale", "temperature")
-
 SUPERVISOR_CORE_URL = "http://supervisor/core"
-
-
-@dataclass(frozen=True)
-class WatchedDevice:
-    """One entry of the `devices` option."""
-
-    ha_device_id: str
-    kind: str
-    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,7 +40,6 @@ class Config:
     host: str
     port: int
     allowed_clients: frozenset[str]
-    devices: tuple[WatchedDevice, ...]
     overrides: tuple[EntityOverride, ...]
     log_level: str
 
@@ -85,7 +73,7 @@ def _load_options(path: str) -> dict:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except FileNotFoundError:
-        _LOG.warning("Options file %s not found; no devices are watched", path)
+        _LOG.warning("Options file %s not found; using defaults", path)
         return {}
     except (OSError, ValueError) as err:
         _LOG.error("Cannot read options file %s: %s", path, err)
@@ -93,29 +81,13 @@ def _load_options(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def parse_options(options: dict) -> tuple[tuple[WatchedDevice, ...], tuple[EntityOverride, ...]]:
-    """Validate the `devices` and `entity_overrides` options.
+def parse_options(options: dict) -> tuple[EntityOverride, ...]:
+    """Validate the `entity_overrides` option.
 
-    Bad entries are logged and skipped so one typo does not stop ingestion
-    for the other devices.
+    Bad entries are logged and skipped so one typo does not stop ingestion.
+    Which devices to watch is not an option: it is chosen on the app's
+    Devices page and kept in the database.
     """
-    devices: list[WatchedDevice] = []
-    seen: set[str] = set()
-    for raw in options.get("devices") or []:
-        if not isinstance(raw, dict):
-            continue
-        device_id = str(raw.get("device_id") or "").strip()
-        kind = str(raw.get("kind") or "").strip()
-        if not device_id or kind not in KINDS:
-            _LOG.error("Ignoring device option %r: need device_id and kind in %s", raw, KINDS)
-            continue
-        if device_id in seen:
-            _LOG.error("Ignoring duplicate device option for %s", device_id)
-            continue
-        seen.add(device_id)
-        name = str(raw.get("name") or "").strip() or None
-        devices.append(WatchedDevice(device_id, kind, name))
-
     overrides: list[EntityOverride] = []
     for raw in options.get("entity_overrides") or []:
         if not isinstance(raw, dict):
@@ -127,7 +99,7 @@ def parse_options(options: dict) -> tuple[tuple[WatchedDevice, ...], tuple[Entit
             continue
         device_id = str(raw.get("device_id") or "").strip() or None
         overrides.append(EntityOverride(entity_id, metric, device_id))
-    return tuple(devices), tuple(overrides)
+    return tuple(overrides)
 
 
 def load(env: dict[str, str] | None = None) -> Config:
@@ -137,7 +109,7 @@ def load(env: dict[str, str] | None = None) -> Config:
     db_path = env.get("DB_PATH") or "/data/health.db"
     options_path = env.get("OPTIONS_PATH") or "/data/options.json"
     options = _load_options(options_path)
-    devices, overrides = parse_options(options)
+    overrides = parse_options(options)
     allowed = frozenset(
         part.strip() for part in (env.get("ALLOWED_CLIENTS") or "").split(",") if part.strip()
     )
@@ -148,7 +120,6 @@ def load(env: dict[str, str] | None = None) -> Config:
         host=env.get("HOST") or "0.0.0.0",
         port=int(env.get("PORT") or 8099),
         allowed_clients=allowed,
-        devices=devices,
         overrides=overrides,
         log_level=str(env.get("LOG_LEVEL") or options.get("log_level") or "info").upper(),
     )

@@ -1,6 +1,6 @@
 {
   "description": "Home Assistant restarts: the weight goes unavailable and comes back with the old value under a new last_changed. That reading is marked uncertain so the database layer can recognise it. A later real weighing is certain.",
-  "device_kind": "xiaomi_scale",
+  "device_kind": "body_composition",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "weight": "sensor.scale_weight",

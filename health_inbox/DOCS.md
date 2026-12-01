@@ -7,49 +7,59 @@ copy.
 
 ## Setup
 
-### 1. Find the device IDs
+### 1. Choose the devices
 
-For each device you want to watch, open **Settings → Devices & services →
-Devices** in Home Assistant and click the device. The last part of the page
-address is the device ID:
+Start the app, open **Health** in the sidebar and go to **Devices**. The page
+lists every device Home Assistant knows, and the app works out what each one
+is from its sensors:
 
-    …/config/devices/device/0a1b2c3d4e5f60718293a4b5c6d7e8f9
+- A **blood pressure monitor**, a **scale** or a **temperature sensor** gets a
+  **Watch** button. Press it for each device the app should collect from.
+  Collection starts at once; nothing needs a restart.
+- Anything else is listed as **Unsupported**, under "devices the app does not
+  support", with the reason.
 
-### 2. Configure the app
+Use the filter box to find a device by name, maker or model. Press
+**Refresh list** after pairing a new device in Home Assistant.
 
-On the app's **Configuration** tab, list the devices:
+Two things to watch for:
 
-```yaml
-devices:
-  - device_id: 0a1b2c3d4e5f60718293a4b5c6d7e8f9
-    kind: omron_bp
-  - device_id: 9f8e7d6c5b4a39281706f5e4d3c2b1a0
-    kind: xiaomi_scale
-    name: Bathroom scale
-entity_overrides: []
-log_level: info
-```
+- **Temperature sensors.** Room sensors and thermostats report temperature
+  too, and the app cannot tell them from a body thermometer. Watch only the
+  one that measures people.
+- **hass-omron "users".** If you set up users for an Omron cuff, each user is
+  listed as its own device, marked "part of" the cuff. Watch the cuff itself,
+  which sees every measurement.
 
-| Option | Meaning |
-|---|---|
-| `devices[].device_id` | The Home Assistant device ID. |
-| `devices[].kind` | `omron_bp`, `xiaomi_scale` or `temperature`. |
-| `devices[].name` | Optional. Replaces the device's Home Assistant name in the app. |
-| `entity_overrides` | Only if the automatic mapping is wrong. See below. |
-| `log_level` | `debug`, `info`, `warning` or `error`. Measurement values are never logged. |
+**Stop watching** removes a device from collection at any time. Its
+measurements are kept.
 
-Start the app and open **Health** in the sidebar. The **Settings** page shows
-each device, the entity found for every metric, and anything that could not
-be mapped.
+### 2. Check the mapping
 
-For an Omron cuff with hass-omron "users", watch the cuff's own device, not
-a user's sub-device.
+Each watched device shows which Home Assistant entity feeds each metric, and
+under **Entities not ingested** the ones that are left out and why.
 
-### 3. Entity overrides (only if needed)
+### 3. What makes a device supported
 
-The app reads Home Assistant's device and entity registries and matches each
-entity to a metric by its translation key, unique ID or name. If Settings
-shows a missing or wrong entity, force it:
+The app does not know brands. It looks at what a device reports:
+
+| Type | Recognised by | How readings are taken |
+|---|---|---|
+| Blood pressure monitor | A timestamp entity that changes with every reading (`measured_at`), plus `systolic` and `diastolic`. Pulse and the flags are optional. | One reading each time the timestamp changes. |
+| Scale | A `weight` sensor. | One reading each time the weight changes, with an `impedance` value if one follows within 15 seconds. |
+| Temperature sensor | Exactly one `temperature` sensor. | One reading each time the value changes. |
+
+The types are tried in that order, so a monitor that also reports a
+temperature is still a monitor. Entities are matched by the keys of
+hass-omron and Xiaomi BLE, by the usual endings of entity IDs (`_systolic`,
+`_weight`, …), and by the `weight` and `temperature` device classes, so
+another brand often works without any setup.
+
+### 4. Entity overrides (only if needed)
+
+When a device is listed as unsupported although it measures one of these, or
+when a watched device shows a wrong or missing entity, name the entities
+yourself on the app's **Configuration** tab and restart the app:
 
 ```yaml
 entity_overrides:
@@ -60,29 +70,24 @@ entity_overrides:
 ```
 
 Metrics: `measured_at`, `systolic`, `diastolic`, `pulse`, `irregular_pulse`,
-`body_movement`, `cuff_fit`, `improper_position` (cuff); `weight`,
+`body_movement`, `cuff_fit`, `improper_position` (blood pressure); `weight`,
 `impedance` (scale); `temperature`. Add `device_id` to an override when the
-entity does not belong to a watched device.
+entity does not belong to the device it should count for.
 
-### 4. More devices, and other brands
+A device that reports something else altogether needs a new kind in the
+app's code. The steps are in the repository's README, under "Adding devices
+and new kinds of source".
 
-To add another device of a supported kind, add one more entry under
-`devices` and restart the app.
+### Options
 
-A device from a different integration that measures the same thing can often
-use an existing kind. Pick the closest `kind` and, if Settings shows entities
-missing, map them with `entity_overrides`. This works when the device behaves
-the way the kind expects:
-
-| Kind | Expects |
+| Option | Meaning |
 |---|---|
-| `omron_bp` | A timestamp entity that changes with every reading (`measured_at`), plus `systolic` and `diastolic`. Pulse and the flags are optional. |
-| `xiaomi_scale` | A `weight` entity that changes once per weighing. Optionally an `impedance` entity that follows within 15 seconds. |
-| `temperature` | One `temperature` entity whose every change is a reading. |
+| `entity_overrides` | Empty unless the automatic mapping is wrong. See above. |
+| `log_level` | `debug`, `info`, `warning` or `error`. Measurement values are never logged. |
 
-A device that fits none of these needs a new kind in the app's code. The
-steps are in the repository's README, under "Adding devices and new kinds of
-source".
+Version 0.1 listed the devices in a `devices` option. That option is gone.
+Devices it was already collecting from stay watched; choose any others on
+the Devices page.
 
 ## Removing the data from Home Assistant
 
@@ -90,7 +95,7 @@ The goal is that Home Assistant keeps no history of these values.
 
 ### Step 1: exclude the entities from the recorder
 
-The **Settings** page prints the exact list for your devices, ready to paste.
+The **Settings** page prints the exact list for the watched devices, ready to paste.
 It includes the measured entities and the ones derived from them (pulse
 pressure, estimated MAP, BP category, the non-stabilized weight). Add it to
 `configuration.yaml` and restart Home Assistant:
@@ -134,8 +139,9 @@ That is one value per sensor, not a history, and the integrations need it.
 - **People**: add, rename, archive. Archived people leave the assign menus
   but keep their measurements and remain a filter. A person can be deleted
   only while they have no measurements.
-- **Settings**: connection status, devices, the recorder list, purge, and
-  export (the SQLite database, or a CSV of any filtered view).
+- **Devices**: choose what to collect from, and see how each device is read.
+- **Settings**: connection status, the recorder list, purge, and export (the
+  SQLite database, or a CSV of any filtered view).
 
 Times are shown in your Home Assistant time zone and stored in UTC.
 

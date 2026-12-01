@@ -1,6 +1,6 @@
 {
   "description": "One poll delivers a new reading: values first, then the cuff timestamp, then a flag. The cuff reports local time with an offset; the key is the same instant in UTC.",
-  "device_kind": "omron_bp",
+  "device_kind": "blood_pressure",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "measured_at": "sensor.cuff_measured_at",

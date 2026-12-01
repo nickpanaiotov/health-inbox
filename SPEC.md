@@ -2,7 +2,7 @@
 
 This file is the working context for building **Health Inbox**, a Home Assistant app (formerly "add-on") that takes health measurements out of Home Assistant, stores them in its own SQLite database, and lets a person assign each measurement to a household member through a web UI.
 
-Read the whole file before writing code. It describes the app as built (version 0.1.0). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
+Read the whole file before writing code. It describes the app as built (version 0.2.0). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
 
 ## Ground rules
 
@@ -21,9 +21,9 @@ Read the whole file before writing code. It describes the app as built (version 
 
 Facts about these sources that matter for ingestion:
 
-- **Omron cuff.** The cuff is read by polling (5-minute scheduled poll plus a "fast read" HA automation triggered when the cuff starts advertising; that automation stays in HA and is not this app's concern). Each successful read updates a group of sensors together: systolic, diastolic, pulse, a measurement timestamp (`…_measured_at`, the cuff's own clock, kept in sync by hass-omron), measurement type (a `measurement_type` attribute on every measurement sensor, `single` or `truread_average`), and flag binary sensors (irregular pulse, body movement, cuff fit; some models add improper position and low battery). The cuff-fit sensor is `on` when the cuff was too loose. hass-omron also exposes derived sensors (pulse pressure, estimated MAP, shock index, rate pressure product, BP category) and diagnostics (signal strength, duration, last failure, failure count, last readout, connection, data pending, time sync required, pairing mode). **Ignore derived and diagnostic entities.** If hass-omron "users" are set up for the cuff, each user is a sub-device with its own copies of the sensors; the app watches the cuff's own device, whose sensors show every measurement. Each poll delivers only the newest record, so two measurements taken back to back can lose the first one; this is a known limit, not something the app can fix.
+- **Omron cuff.** The cuff is read by polling (5-minute scheduled poll plus a "fast read" HA automation triggered when the cuff starts advertising; that automation stays in HA and is not this app's concern). Each successful read updates a group of sensors together: systolic, diastolic, pulse, a measurement timestamp (`…_measured_at`, the cuff's own clock, kept in sync by hass-omron), measurement type (a `measurement_type` attribute on every measurement sensor, `single` or `truread_average`), and flag binary sensors (irregular pulse, body movement, cuff fit; some models add improper position and low battery). The cuff-fit sensor is `on` when the cuff was too loose. hass-omron also exposes derived sensors (pulse pressure, estimated MAP, shock index, rate pressure product, BP category) and diagnostics (signal strength, duration, last failure, failure count, last readout, connection, data pending, time sync required, pairing mode). **Ignore derived and diagnostic entities.** If hass-omron "users" are set up for the cuff, each user is a sub-device with its own copies of the sensors; the cuff's own device, whose sensors show every measurement, is the one to watch. The Devices page marks a user's sub-device as "part of" the cuff. Each poll delivers only the newest record, so two measurements taken back to back can lose the first one; this is a known limit, not something the app can fix.
 - **Xiaomi scale.** No device timestamp. A weighing produces a non-stabilized mass (ignore), a stabilized mass, and, only if the person stays on the scale until the display turns off, an impedance value a few seconds later. The scale does not know who is standing on it.
-- **Entity names.** Only `sensor.hem_7600t_e_21e8_measured_at` is confirmed. The app hard-codes no entity ID: it resolves the entities of each watched device from the HA device and entity registries (see [Ingestion](#ingestion)). The keys it matches on were taken from the source of hass-omron and of the core Xiaomi BLE integration. **Verify** on the app's Settings page that every metric of the real cuff and scale is mapped.
+- **Entity names.** Only `sensor.hem_7600t_e_21e8_measured_at` is confirmed. The app hard-codes no entity ID: it resolves the entities of each watched device from the HA device and entity registries (see [Ingestion](#ingestion)). The keys it matches on were taken from the source of hass-omron and of the core Xiaomi BLE integration. **Verify** on the app's Devices page that the real cuff and scale are detected and that every metric is mapped.
 
 ## Packaging
 
@@ -34,7 +34,7 @@ A Home Assistant app in its own Git repository, installable as a custom app repo
 - UI served through **ingress** on port 8099, with a sidebar panel (icon `mdi:heart-pulse`, title "Health"). Ingress means HA handles login. Ingress requests come from `172.30.32.2`; `run.sh` sets `ALLOWED_CLIENTS` to that address and the app refuses every other client. The panel is shown to administrators only, the manifest default (`panel_admin`).
 - `homeassistant_api: true` so the app can use the HA WebSocket and REST APIs with the Supervisor-provided `SUPERVISOR_TOKEN`.
 - Target architectures: `aarch64` and `amd64`.
-- The user's options arrive in `/data/options.json`. The schema is in `config.yaml`; names and descriptions for the options form are in `translations/en.yaml`.
+- The user's options arrive in `/data/options.json`. They are only `entity_overrides` and `log_level`: which devices to collect from is chosen inside the app, because the options form cannot list Home Assistant's devices. The schema is in `config.yaml`; names and descriptions for the options form are in `translations/en.yaml`.
 
 What the developer docs and the Supervisor source say, as used here:
 
@@ -43,7 +43,7 @@ What the developer docs and the Supervisor source say, as used here:
 - **Supervisor endpoints.** REST at `http://supervisor/core/api/…`. The WebSocket proxy is served at both `ws://supervisor/core/websocket` and `ws://supervisor/core/api/websocket`; the app uses the second, so one rule derives the WebSocket URL from the base URL in both modes (see [Development](#development)).
 - **Ingress.** It adds an `X-Ingress-Path` header, which the app does not need because every link is relative.
 
-The image has been built and run against a simulated Supervisor (options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, the ingress source address). **Verify** on a real Supervisor: the options form, the sidebar panel and ingress (see the Supervisor check in [Development](#development)).
+The image has been built and run against a simulated Supervisor (options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, the ingress source address). Version 0.1.0 has also been installed on a real Supervisor, which accepted the manifest and rendered the options form. **Verify** there: the sidebar panel and the pages behind ingress (see the Supervisor check in [Development](#development)).
 
 Repository layout:
 
@@ -69,8 +69,8 @@ health_inbox/
     db.py              # schema, migrations, queries
     ws.py              # WebSocket client, and the server the fake HA uses
     ha.py              # HA WebSocket session and the REST call
-    ingest.py          # subscription, entity mapping, catch-up, reconnect
-    sources.py         # per-kind mapping and grouping rules (omron_bp, xiaomi_scale, temperature)
+    ingest.py          # subscription, device list and detection, catch-up, reconnect
+    sources.py         # per-kind detection, mapping and grouping rules (blood_pressure, body_composition, temperature)
     present.py         # summaries, derived figures, time formatting
     render.py          # string.Template rendering with HTML escaping
     web.py             # routes
@@ -109,10 +109,11 @@ CREATE TABLE person (
 
 CREATE TABLE device (
   id            INTEGER PRIMARY KEY,
-  kind          TEXT NOT NULL,          -- 'omron_bp' | 'xiaomi_scale' | 'temperature' | ...
+  kind          TEXT NOT NULL,          -- 'blood_pressure' | 'body_composition' | 'temperature' | ...
   name          TEXT NOT NULL,
   ha_device_id  TEXT UNIQUE,            -- from the HA device registry
-  config        TEXT NOT NULL           -- JSON: metric -> entity_id mapping and the rest of the mapping result
+  config        TEXT NOT NULL,          -- JSON: metric -> entity_id mapping and the rest of the mapping result
+  watched       INTEGER NOT NULL DEFAULT 1   -- 1 while the app collects from the device
 );
 
 CREATE TABLE measurement (
@@ -148,9 +149,11 @@ CREATE INDEX measurement_person ON measurement(person_id, measured_at);
 
 `ingest_cursor` is the one table added to the first draft. HA keeps each sensor's current state, so the newest reading of every device is offered again on each catch-up. The cursor remembers that reading apart from `measurement`, for two reasons: a measurement the user deleted must not come back at the next restart, and a scale or temperature value that HA restored under a new `last_changed` must not be stored a second time (see [Ingestion](#ingestion)). It holds one row per device.
 
+A kind names what is measured, not a brand, and `device.kind` uses the same words as `measurement.kind`. Version 0.1 stored `omron_bp` and `xiaomi_scale` there; migration 2 renames them. The `device` table is also the watch list: a row with `watched = 1` is collected from. A device the user stops watching keeps its row, with `watched = 0`, for as long as measurements refer to it, and is deleted otherwise.
+
 `device.config` is written each time the app maps a device. Its keys: `metrics` (metric → entity_id), `ignored` (entity_id → reason), `related` (entities that are not ingested but hold health values in HA: derived sensors and the non-stabilized weight), `unmapped`, and `problems`.
 
-Adding a new kind (temperature, glucose, …) means a new `kind` in the options schema, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. The README lists the steps under "Adding devices and new kinds of source". Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 1. A shipped migration is never edited; new ones are appended.
+Adding a new kind (temperature, glucose, …) means a new entry in `KINDS`, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. The README lists the steps under "Adding devices and new kinds of source". Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 2: version 1 is the first draft's schema plus `ingest_cursor`, and version 2 adds `device.watched` and the generic kinds. A shipped migration is never edited; new ones are appended.
 
 Metrics stored per kind:
 
@@ -164,32 +167,38 @@ Metrics stored per kind:
 
 The app subscribes to HA `state_changed` events over the WebSocket API and turns groups of entity changes into one `measurement`.
 
-**Configuration.** The app's options:
+**Choosing devices.** The user picks the devices on the app's Devices page (see [UI](#ui)); nothing about them is typed. The first draft listed device IDs and kinds in the app's options. That was dropped after the first real install: the options form cannot list Home Assistant's devices, and the kind can be worked out from the device.
+
+On every connection the app reads the device registry, the entity registry and all current states. From them it builds two things:
+
+- **The device list.** For every device in the registry it detects the kind and publishes the result to the web UI: the device's name, maker and model, the device it hangs off if any, the detected kind or the reason it is unsupported, and the mapping.
+- **The plan.** For each watched device it stores the name, kind and mapping in the `device` row and starts a grouper. A watched device that has left the registry, or is no longer recognised, is not ingested, and the reason is shown on the Devices page.
+
+**Detecting the kind.** The kinds in `KINDS` are tried in order: `blood_pressure`, `body_composition`, `temperature`. For each, the device's entities are mapped to that kind's metrics. The first kind whose required metrics are all found, with no two entities competing for one metric, is the device's kind. The order makes a monitor that also reports a temperature a monitor. A device that matches none is unsupported.
+
+- Required metrics: `measured_at`, `systolic`, `diastolic` for blood pressure; `weight` for body composition; `temperature` for temperature.
+- An entity is matched to a metric by its translation key first, then by a fragment of its unique ID, then by the end of its entity ID. The key tables are brand-specific (hass-omron, Xiaomi BLE); the entity-ID endings are not. A sensor with the `weight` device class is a weight, and one with the `temperature` device class, or an entity ID ending in `_temperature`, is a temperature, so other brands are often detected without any setup.
+- Not mapped: domains other than `sensor` and `binary_sensor`, entities disabled in HA, diagnostic and config entities, the sensors hass-omron derives, and the scale's non-stabilized weight. The last two are recorded as `related`, because they still hold health values in HA.
+- Many devices have a temperature sensor, and the app cannot tell a room sensor from a body thermometer. Detection only says what a device could be; the user decides what to watch.
+
+**Options.** What is left in the app's options:
 
 ```yaml
-devices:
-  - device_id: 0a1b2c3d…        # HA device ID
-    kind: omron_bp              # omron_bp | xiaomi_scale | temperature
-    name: Bathroom cuff         # optional; replaces the HA device name in the app
 entity_overrides:
   - entity_id: sensor.my_cuff_sys
     metric: systolic            # a metric name, or "ignore" to drop the entity
-    device_id: 0a1b2c3d…        # optional; only when the entity is not attached to a watched device
+    device_id: 0a1b2c3d…        # optional; only when the entity is not attached to the device it should count for
 log_level: info                 # debug | info | warning | error
 ```
 
-On every connection the app reads the device registry, the entity registry and all current states. For each watched device it maps the device's entities to metrics, stores the result in `device.config`, and logs anything it could not map. An entity is matched by its translation key first, then by a fragment of its unique ID, then by the end of its entity ID. Overrides win over the automatic mapping.
+Overrides win over the automatic mapping and take part in detection, so they can turn an unsupported device into a supported one.
 
-- Not mapped: domains other than `sensor` and `binary_sensor`, entities disabled in HA, diagnostic and config entities, the sensors hass-omron derives, and the scale's non-stabilized weight. The last two are recorded as `related`, because they still hold health values in HA.
-- `temperature` devices: the sensor whose `device_class` is `temperature`, or whose entity ID ends in `_temperature`.
-- Required metrics: `measured_at`, `systolic`, `diastolic` for the cuff; `weight` for the scale; `temperature`. A device with a required metric missing, with two candidates for one metric, or absent from the HA registry is not ingested, and the reason is shown on the Settings page.
-- The device is shown under the option's `name`, else the name the user gave it in HA, else its HA name.
-- An `entity_registry_updated` event for a watched entity, or for any new entity, makes the app reconnect and map again after 5 s of quiet.
+**Changes while running.** Watching or unwatching a device in the UI writes the `device` table and asks ingestion for a resync: it reconnects, builds the list and the plan again, and catches up, without backoff. The same happens 5 s after an `entity_registry_updated` event for a watched entity or for any new entity, and when the user presses "Refresh list".
 
 **Grouping rules per kind.** They live in `sources.py` and do no I/O: a grouper is fed state changes and the current time and returns finished readings.
 
-- `omron_bp`: the trigger is a change of the `measured_at` entity to a new valid timestamp. hass-omron updates all measurement sensors from one coordinator refresh, but HA delivers one event per entity and their order is not guaranteed, so the app waits a settle window of 2 s and then reads the latest state of every mapped entity and the `measurement_type` attribute. `measured_at` = the cuff's timestamp, converted to UTC. A reading whose systolic or diastolic has no value is skipped. If a second timestamp arrives inside the settle window, the first reading is emitted at once and a warning is logged; with one record per poll this does not happen.
-- `xiaomi_scale`: the trigger is a change of the stabilized-weight entity. Open a window of 15 s; if the impedance entity changes inside the window, include it and close the window at once. A second weight inside the window closes the first reading without impedance. `measured_at` = the stabilized-weight state's `last_changed`. The non-stabilized weight entity is not mapped.
+- `blood_pressure`: the trigger is a change of the `measured_at` entity to a new valid timestamp. hass-omron updates all measurement sensors from one coordinator refresh, but HA delivers one event per entity and their order is not guaranteed, so the app waits a settle window of 2 s and then reads the latest state of every mapped entity and the `measurement_type` attribute. `measured_at` = the cuff's timestamp, converted to UTC. A reading whose systolic or diastolic has no value is skipped. If a second timestamp arrives inside the settle window, the first reading is emitted at once and a warning is logged; with one record per poll this does not happen.
+- `body_composition`: the trigger is a change of the weight entity (for the Xiaomi scale, the stabilized weight). Open a window of 15 s; if the impedance entity changes inside the window, include it and close the window at once. A second weight inside the window closes the first reading without impedance. `measured_at` = the stabilized-weight state's `last_changed`. The non-stabilized weight entity is not mapped.
 - `temperature`: every state change to a valid number is one measurement; `measured_at` = `last_changed`.
 
 **Dedupe.** `source_key` is the device timestamp where one exists (Omron `measured_at`), otherwise the triggering entity's `last_changed`. The `UNIQUE (device_id, source_key)` constraint makes re-ingestion a no-op. On top of it, a reading is skipped when its `source_key` equals the device's `ingest_cursor`, which covers a measurement that was ingested and then deleted.
@@ -215,7 +224,7 @@ On every connection the app reads the device registry, the entity registry and a
 
 Goal: HA keeps no history of these values; the app holds the only long-term copy.
 
-1. **Recorder exclusion** (manual, documented in `health_inbox/DOCS.md`): add the watched entities to `recorder: exclude:` in `configuration.yaml`, then restart HA. HA stops writing their history and they drop out of the logbook and history views. The Settings page prints the exact YAML for the configured devices. The list holds the mapped entities and the `related` ones (derived sensors, non-stabilized weight), since those carry the same health values. Diagnostic entities are left out.
+1. **Recorder exclusion** (manual, documented in `health_inbox/DOCS.md`): add the watched entities to `recorder: exclude:` in `configuration.yaml`, then restart HA. HA stops writing their history and they drop out of the logbook and history views. The Settings page prints the exact YAML for the watched devices. The list holds the mapped entities and the `related` ones (derived sensors, non-stabilized weight), since those carry the same health values. Diagnostic entities are left out.
 2. **Purge existing history:** the Settings page offers a "Purge HA history" action that calls `recorder.purge_entities` for the same list of entities (`keep_days: 0`), through the HA REST API. A confirmation page names the HA instance, from the configured URL, and the entities, and the request needs a ticked confirmation box.
 3. **What remains in HA, by design:** each sensor's current state while HA runs, which HA restores after a restart. That is one value per sensor, not a history, and the integrations need it.
 4. hass-omron's measurement sensors restore their last value after an HA restart from HA's restore-state store, which does not depend on the recorder. So after a restart catch-up sees the previous reading again and the cuff's timestamp dedupes it. **Verify** this on the real system with the entities excluded from the recorder. If the sensors show `unknown` instead, that is harmless too: catch-up ignores unknown states, and the next reading is stored.
@@ -224,7 +233,7 @@ The latency-probe automation used during setup should be removed from HA; it is 
 
 ## UI
 
-Server-rendered pages under ingress. Every page sits at the top level of the app (`./`, `measurement`, `people`, `settings`, `purge`, `export.csv`, `health.db`, `static/…`), and all links, form actions and redirects are relative, so they work behind the ingress path prefix. Changes are made with POST and answered with a redirect back to the page, carrying a one-line result message.
+Server-rendered pages under ingress. Every page sits at the top level of the app (`./`, `measurement`, `people`, `devices`, `settings`, `purge`, `export.csv`, `health.db`, `static/…`), and all links, form actions and redirects are relative, so they work behind the ingress path prefix. Changes are made with POST and answered with a redirect back to the page, carrying a one-line result message.
 
 **Measurements (main page).** One table, one row per measurement, newest first.
 
@@ -238,7 +247,13 @@ Server-rendered pages under ingress. Every page sits at the top level of the app
 
 **People.** List, create, rename, archive, restore. Archived people disappear from the assign menus but keep their measurements and stay available as a filter. Hard delete is allowed only for a person with no measurements.
 
-**Settings.** Watched devices and their resolved entity mapping (read-only, from options) with the entities that were not ingested and why, connection status to HA with the last error, HA version and time zone, last ingestion time and measurement count per device, the recorder exclusion list, the "Purge HA history" action, and export: a download of `health.db` (a consistent snapshot) and a CSV of all measurements.
+**Devices.** Where the user chooses what to collect from.
+
+- Watched devices, each with its type, HA device ID, last ingestion time, measurement count, the entity found for every metric, the entities that were not ingested and why, and a "Stop watching" button. Stopping keeps the measurements.
+- Devices no longer watched that still have measurements, with "Watch again".
+- Every device in Home Assistant, as of the last connection. Supported ones come first, by kind and name, with their detected type and a "Watch" button, or "Watched". Unsupported ones are folded away under a count and labelled "Unsupported" with the reason; trying to watch one answers that it is not supported. A filter by name, maker or model, kept in the query string, and a "Refresh list" button.
+
+**Settings.** Connection status to HA with the last error, HA version and time zone, the number of watched devices, the recorder exclusion list, the "Purge HA history" action, and export: a download of `health.db` (a consistent snapshot) and a CSV of all measurements.
 
 **CSV.** One row per measurement: id, time in UTC and local time, kind, device, person, then one column per stored metric with a `_unit` column beside it where the metric has a unit. Derived figures are not exported.
 
@@ -251,21 +266,21 @@ Development happens on the owner's machine (Apple Silicon Mac). The code must no
 - **Configurable HA connection.** Two settings, read from environment variables: `HA_URL` and `HA_TOKEN`. Under the Supervisor they default to `http://supervisor/core` and `SUPERVISOR_TOKEN`, and the WebSocket URL is derived from the base URL as `<HA_URL>/api/websocket`. Locally they point at the real HA (`http://homeassistant.local:8123`) with a long-lived access token, or at the fake HA server. No other code path may differ between the two modes.
 - **Other settings**, also environment variables: `DB_PATH` (default `/data/health.db`), `OPTIONS_PATH` (default `/data/options.json`), `HOST` and `PORT` (default `0.0.0.0` and `8099`), `ALLOWED_CLIENTS` (comma-separated client addresses; empty means anyone; `run.sh` defaults it to the ingress address), and `LOG_LEVEL` (overrides the option).
 - **Local run.** `make run` starts the app as a plain Python process, serving the UI at `http://localhost:8099`. Relative links (see [UI](#ui)) make the same pages work behind ingress. Local databases and options live in the repo's ignored `.local/` folder. `make image` builds the container and `make run-image` runs it against the fake.
-- **Fake HA by default.** `make fake-ha` starts the fake HA server from [Testing](#testing) on port 8123. It replays the scenarios in `tests/fixtures/scenarios` for the cuff, scale and a thermometer in a loop, with fresh timestamps and invented values, and `make run` connects to it with its own database, `.local/fake.db`. This is the default for daily work and for the coding agent. Connect to the real HA only to check behaviour against live devices.
-- **Real HA.** `make run-real` reads `HA_URL` and `HA_TOKEN` from `.env`, the devices from `.local/options.json`, and writes to `.local/health.db`.
+- **Fake HA by default.** `make fake-ha` starts the fake HA server from [Testing](#testing) on port 8123. It replays the scenarios in `tests/fixtures/scenarios` for the cuff, scale and a thermometer in a loop, with fresh timestamps and invented values, and `make run` connects to it with its own database, `.local/fake.db`. The fake's cuff, scale and thermometer are then watched from the Devices page. This is the default for daily work and for the coding agent. Connect to the real HA only to check behaviour against live devices.
+- **Real HA.** `make run-real` reads `HA_URL` and `HA_TOKEN` from `.env` and writes to `.local/health.db`. Devices are chosen on the Devices page; `.local/options.json` is only needed for entity overrides.
 - **Secrets.** The long-lived token is full access to the owner's Home Assistant. Keep it in `.env`, which is listed in `.gitignore`. Never commit it, log it, print it in errors, or include it in fixtures. A coding agent must not ask for the token or read `.env`. It works against the fake server, and the owner runs anything that needs the real HA.
 - **Real data.** A dev database filled from the real HA holds real health readings. It lives in `.local/`, never in fixtures or test data. Fixtures use invented values. The "Purge HA history" action acts on the real recorder, so it shows which HA instance it is about to act on, from the configured URL, before running.
-- **Supervisor check.** Before milestone 1 is considered done, install the app once in Home Assistant's app devcontainer, or from the local `/local_apps` folder on the real HA. That run verifies the `config.yaml` options schema, ingress and the container build. Not done yet; so far the image has only run against a simulated Supervisor.
+- **Supervisor check.** Before milestone 1 is considered done, install the app once in Home Assistant's app devcontainer, or from the local `/local_apps` folder on the real HA. That run verifies the `config.yaml` options schema, ingress and the container build. Partly done: version 0.1.0 was installed on the real HA, which accepted the manifest and showed the options form. The sidebar panel and the pages behind ingress are not confirmed yet.
 
 ## Testing
 
 `make test` (or `python3 -m unittest` in `health_inbox/`) runs everything with the standard library's `unittest`. Do not add a test-only dependency without approval.
 
-- **Grouping rules** (`test_sources.py`), fed with the state-change sequences in `tests/fixtures/sequences`: a single cuff reading in either event order, duplicate `measured_at`, unavailable/unknown transitions, missing values, impedance inside the window, after the window and never arriving, two people back to back, and catch-up after a restart and in the middle of a weighing. Each file carries its expected readings. The same module tests the entity mapping against the fake registry.
-- **Database** (`test_db.py`): migrations from empty, the dedupe constraint, the ingest cursor, people rules, assignment and filters.
+- **Grouping rules** (`test_sources.py`), fed with the state-change sequences in `tests/fixtures/sequences`: a single cuff reading in either event order, duplicate `measured_at`, unavailable/unknown transitions, missing values, impedance inside the window, after the window and never arriving, two people back to back, and catch-up after a restart and in the middle of a weighing. Each file carries its expected readings. The same module tests the entity mapping and the kind detection against the fake registry.
+- **Database** (`test_db.py`): migrations from empty and from version 1, the dedupe constraint, the ingest cursor, watching and unwatching, people rules, assignment and filters.
 - **WebSocket** (`test_ws.py`): the client against the module's own server, including large messages, fragments, pings and lost connections.
-- **End-to-end ingestion** (`test_ingest.py`) against the fake HA: catch-up, a live cuff reading, reconnect without duplicates, a deleted measurement staying deleted, the scale with and without impedance, a restored scale value after an HA restart, temperature, a rejected token, overrides, and a registry change.
-- **Web UI** (`test_web.py`): every page and action through the request handler, relative links only, HTML escaping, the CSV and database exports, and the purge call against the fake HA.
+- **End-to-end ingestion** (`test_ingest.py`) against the fake HA: catch-up, a live cuff reading, reconnect without duplicates, a deleted measurement staying deleted, the scale with and without impedance, a restored scale value after an HA restart, temperature, a rejected token, overrides, a registry change, the published device list, and a device watched and unwatched while running.
+- **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, relative links only, HTML escaping, the CSV and database exports, and the purge call against the fake HA.
 
 The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/ws.py`. It serves authentication, `subscribe_events`, `get_states`, `get_config`, the registry lists, `ping` and `POST /api/services/…`, and writes states the way HA does: a repeated identical state fires no event.
 
@@ -273,7 +288,7 @@ The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/w
 
 ## Build order and status
 
-All seven steps are implemented in version 0.1.0.
+The seven steps of the first draft were implemented in version 0.1.0. Step 8 came out of the first real install and is in version 0.2.0.
 
 1. **Skeleton:** app manifest, container, ingress page in the HA sidebar.
 2. **Database and people:** schema, migrations, people CRUD page.
@@ -282,11 +297,12 @@ All seven steps are implemented in version 0.1.0.
 5. **HA cleanup:** documentation for recorder exclusion, "Purge HA history" action.
 6. **Xiaomi scale** grouping, and **temperature**.
 7. **Export:** database download and CSV.
+8. **Device picker:** the Devices page, kind detection, generic kinds, and the watch list in the database instead of the options.
 
 Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is not done yet:** everything so far ran against the fake HA. Still open, all on the real system:
 
-- The Supervisor check (see [Development](#development)).
-- Every metric of the real cuff and scale mapped on the Settings page.
+- The rest of the Supervisor check: the sidebar panel and the pages behind ingress (see [Development](#development)).
+- The real cuff and scale detected on the Devices page, with every metric mapped.
 - A real cuff reading arriving complete within the 2 s settle window.
 - hass-omron's behaviour after an HA restart with its entities excluded from the recorder.
 

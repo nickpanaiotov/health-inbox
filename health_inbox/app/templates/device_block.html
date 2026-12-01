@@ -1,14 +1,18 @@
 <section class="device">
-  <h3>$name</h3>
+  <div class="device-head">
+    <h3>$name</h3>
+    <form class="inline" method="post" action="devices">
+      <input type="hidden" name="id" value="$ha_device_id">
+      <button type="submit" name="action" value="$action">$action_label</button>
+    </form>
+  </div>
   <dl class="facts">
-    <dt>Kind</dt><dd>$kind</dd>
+    <dt>Type</dt><dd>$kind</dd>
     <dt>HA device ID</dt><dd><code>$ha_device_id</code></dd>
     <dt>Last ingestion</dt><dd>$last_ingested</dd>
     <dt>Measurements</dt><dd>$measurements</dd>
   </dl>
   $note
-  <table class="facts">
-  $mapping_rows
-  </table>
+  $mapping
   $other
 </section>

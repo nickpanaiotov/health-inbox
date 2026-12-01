@@ -127,7 +127,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.ha_token, "sup")
         self.assertEqual(config.db_path, "/data/health.db")
         self.assertEqual((config.host, config.port), ("0.0.0.0", 8099))
-        self.assertEqual(config.devices, ())
+        self.assertEqual(config.overrides, ())
 
     def test_local_settings(self):
         config = config_module.load(
@@ -150,22 +150,20 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.ha_display_url, "http://ha.test:8123")
 
     def test_options_parsing_skips_bad_entries(self):
-        devices, overrides = config_module.parse_options(
+        overrides = config_module.parse_options(
             {
-                "devices": [
-                    {"device_id": "abc", "kind": "omron_bp", "name": " Cuff "},
-                    {"device_id": "abc", "kind": "omron_bp"},
-                    {"device_id": "def", "kind": "toaster"},
-                    {"kind": "temperature"},
-                ],
+                # A `devices` option left over from version 0.1 is ignored:
+                # devices are chosen in the app now.
+                "devices": [{"device_id": "abc", "kind": "omron_bp"}],
                 "entity_overrides": [
                     {"entity_id": "sensor.x", "metric": "weight", "device_id": "abc"},
                     {"entity_id": "sensor.y"},
+                    "nonsense",
                 ],
             }
         )
-        self.assertEqual(devices, (config_module.WatchedDevice("abc", "omron_bp", "Cuff"),))
         self.assertEqual(overrides, (config_module.EntityOverride("sensor.x", "weight", "abc"),))
+        self.assertEqual(config_module.parse_options({}), ())
 
 
 if __name__ == "__main__":

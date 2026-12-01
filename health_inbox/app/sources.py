@@ -1,5 +1,10 @@
-"""Per-kind rules: which HA entities carry which metric, and how a burst of
-state changes becomes one reading.
+"""Per-kind rules: what kind of device a set of HA entities is, which entity
+carries which metric, and how a burst of state changes becomes one reading.
+
+A kind names what is measured (`blood_pressure`, `body_composition`,
+`temperature`), not a brand. The same word is the kind of the device and of
+the measurements it produces. What is brand-specific is only the table of
+keys used to recognise entities.
 
 Everything here is pure. A grouper is fed state changes and the current time
 and returns finished readings; it does no I/O, so the rules can be tested
@@ -95,9 +100,10 @@ class _Rule:
     excludes: tuple[str, ...] = ()
 
 
-# Keys taken from hass-omron (custom_components/omron: strings.json and
-# omron_ble/const.py) and from the core xiaomi_ble sensor platform.
-_OMRON_RULES = (
+# Blood pressure. Keys from hass-omron (custom_components/omron: strings.json
+# and omron_ble/const.py). Another integration is supported by adding its
+# keys here; entity IDs ending in the usual names already match.
+_BLOOD_PRESSURE_RULES = (
     _Rule("measured_at", "sensor", ("measurement_timestamp",), ("_timestamp",), ("_measured_at",)),
     _Rule("systolic", "sensor", ("blood_pressure_systolic",), ("blood_pressure_systolic",), ("_systolic",)),
     _Rule("diastolic", "sensor", ("blood_pressure_diastolic",), ("blood_pressure_diastolic",), ("_diastolic",)),
@@ -109,22 +115,28 @@ _OMRON_RULES = (
     _Rule("low_battery", "binary_sensor", ("low_battery",), ("low_battery",), ("_low_battery",)),
 )
 # Computed by hass-omron from the values above. Never stored.
-_OMRON_DERIVED = (
+_BLOOD_PRESSURE_DERIVED = (
     "pulse_pressure",
     "mean_arterial_pressure_estimated",
     "blood_pressure_category",
     "shock_index",
     "rate_pressure_product",
 )
+# Body composition. Keys from the core xiaomi_ble sensor platform. Any sensor
+# with the `weight` device class also counts as the weight.
 _SCALE_RULES = (
     _Rule("weight", "sensor", (), ("mass_",), ("_weight", "_mass"), excludes=("non_stabilized",)),
     _Rule("impedance", "sensor", ("impedance",), ("impedance_",), ("_impedance",)),
 )
 _SCALE_IGNORED = ("weight_non_stabilized",)
 
+# The kinds the app knows, in the order they are tried when a device's kind is
+# detected: the first whose required metrics are all found wins.
+KINDS = ("blood_pressure", "body_composition", "temperature")
+
 REQUIRED_METRICS = {
-    "omron_bp": ("measured_at", "systolic", "diastolic"),
-    "xiaomi_scale": ("weight",),
+    "blood_pressure": ("measured_at", "systolic", "diastolic"),
+    "body_composition": ("weight",),
     "temperature": ("temperature",),
 }
 
@@ -219,7 +231,7 @@ def resolve_mapping(
         if entity.get("disabled_by"):
             mapping.ignored[entity_id] = "disabled in Home Assistant"
             continue
-        if kind == "xiaomi_scale" and (key in _SCALE_IGNORED or "non_stabilized" in entity_id):
+        if kind == "body_composition" and (key in _SCALE_IGNORED or "non_stabilized" in entity_id):
             # A diagnostic entity in HA, but it still records body weight.
             mapping.ignored[entity_id] = "non-stabilized weight"
             mapping.related.append(entity_id)
@@ -228,20 +240,28 @@ def resolve_mapping(
             mapping.ignored[entity_id] = f"{entity['entity_category']} entity"
             continue
 
-        if kind == "omron_bp":
+        attributes = (states.get(entity_id) or {}).get("attributes") or {}
+        if kind == "blood_pressure":
             unique_id = str(entity.get("unique_id") or "").lower()
-            if key in _OMRON_DERIVED or any(part in unique_id for part in _OMRON_DERIVED):
+            if key in _BLOOD_PRESSURE_DERIVED or any(part in unique_id for part in _BLOOD_PRESSURE_DERIVED):
                 mapping.ignored[entity_id] = "derived by the integration"
                 mapping.related.append(entity_id)
                 continue
-            rules = _OMRON_RULES
-        elif kind == "xiaomi_scale":
+            rules = _BLOOD_PRESSURE_RULES
+        elif kind == "body_composition":
             rules = _SCALE_RULES
+            if (
+                domain == "sensor"
+                and attributes.get("device_class") == "weight"
+                and "weight" not in mapping.metrics
+                and not any(_matches(rule, entity) for rule in rules)
+            ):
+                assign("weight", entity_id)
+                continue
         else:
             rules = ()
 
         if kind == "temperature":
-            attributes = (states.get(entity_id) or {}).get("attributes") or {}
             if domain == "sensor" and (
                 attributes.get("device_class") == "temperature"
                 or entity_id.endswith("_temperature")
@@ -266,6 +286,43 @@ def resolve_mapping(
         if metric not in mapping.metrics:
             mapping.problems.append(f"no entity found for {metric}")
     return mapping
+
+
+@dataclass
+class Detection:
+    """What kind of device a set of entities is, if the app supports it."""
+
+    kind: str | None = None
+    mapping: Mapping | None = None
+    # Why the device is not supported; empty when it is.
+    reason: str = ""
+
+    @property
+    def supported(self) -> bool:
+        return self.kind is not None
+
+
+def detect(
+    entities: list[dict],
+    states: dict[str, dict],
+    overrides: dict[str, str] | None = None,
+) -> Detection:
+    """Work out the kind of a device from its entities.
+
+    Each kind is tried in the order of `KINDS`; the first whose required
+    metrics are all found, without two entities competing for one metric,
+    is the device's kind.
+    """
+    ambiguous = ""
+    for kind in KINDS:
+        mapping = resolve_mapping(kind, entities, states, overrides)
+        if mapping.usable:
+            return Detection(kind, mapping)
+        missing = [p for p in mapping.problems if p.startswith("no entity found")]
+        if not missing and not ambiguous:
+            # Everything needed is there, but more than once.
+            ambiguous = "; ".join(mapping.problems)
+    return Detection(reason=ambiguous or "no blood pressure, weight or temperature sensor found")
 
 
 # --- readings ---------------------------------------------------------------
@@ -326,8 +383,8 @@ class Grouper:
                 self.states[entity_id] = states[entity_id]
 
 
-class OmronGrouper(Grouper):
-    """Blood pressure: the cuff's own timestamp is the trigger and the key."""
+class BloodPressureGrouper(Grouper):
+    """Blood pressure: the monitor's own timestamp is the trigger and the key."""
 
     kind = "blood_pressure"
     _numeric = (("systolic", "mmHg"), ("diastolic", "mmHg"), ("pulse", "bpm"))
@@ -565,7 +622,7 @@ class TemperatureGrouper(Grouper):
 
 
 GROUPERS: dict[str, type[Grouper]] = {
-    "omron_bp": OmronGrouper,
-    "xiaomi_scale": ScaleGrouper,
+    "blood_pressure": BloodPressureGrouper,
+    "body_composition": ScaleGrouper,
     "temperature": TemperatureGrouper,
 }

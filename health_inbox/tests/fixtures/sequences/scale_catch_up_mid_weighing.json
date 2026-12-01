@@ -1,6 +1,6 @@
 {
   "description": "The app connects 5 s after a stabilized weight, while the person is still on the scale. The window stays open for the remaining 10 s and the impedance is included.",
-  "device_kind": "xiaomi_scale",
+  "device_kind": "body_composition",
   "start": "2026-02-03T06:10:00+00:00",
   "metrics": {
     "weight": "sensor.scale_weight",

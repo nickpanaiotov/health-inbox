@@ -1,18 +1,12 @@
 configuration:
-  devices:
-    name: Devices
-    description: >-
-      The Home Assistant devices to take measurements from. Each entry needs
-      the device ID (the last part of the device page's address in Home
-      Assistant) and a kind: omron_bp, xiaomi_scale or temperature. The name
-      is optional and replaces the device's Home Assistant name in the app.
   entity_overrides:
     name: Entity overrides
     description: >-
-      Only needed when the app maps an entity to the wrong metric, or misses
-      one. Each entry forces an entity_id to a metric, for example systolic,
-      weight or temperature. Use the metric "ignore" to drop an entity. Add
-      device_id when the entity does not belong to a watched device.
+      Leave empty unless the app's Devices page shows a device as unsupported,
+      or with a wrong or missing entity. Each entry forces an entity_id to a
+      metric, for example systolic, weight or temperature. Use the metric
+      "ignore" to drop an entity. Add device_id when the entity does not
+      belong to the device it should count for.
   log_level:
     name: Log level
     description: How much the app writes to its log. Measurement values are never logged.

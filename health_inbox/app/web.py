@@ -14,6 +14,7 @@ import logging
 import mimetypes
 import os
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -21,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from . import db, present
+from . import db, present, sources
 from .config import Config
 from .ha import HaError, rest_post
 from .ingest import Status
@@ -30,9 +31,11 @@ from .render import Safe, esc, join, options, render
 _LOG = logging.getLogger(__name__)
 
 PAGE_SIZE = 200
+# How long "Refresh list" waits for Home Assistant before giving up.
+REFRESH_WAIT_SECONDS = 3.0
 MAX_FORM_BYTES = 1024 * 1024
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-_NAV = (("./", "Measurements"), ("people", "People"), ("settings", "Settings"))
+_NAV = (("./", "Measurements"), ("people", "People"), ("devices", "Devices"), ("settings", "Settings"))
 
 
 @dataclass
@@ -127,6 +130,8 @@ class WebApp:
             ("POST", "delete"): self._delete,
             ("GET", "people"): self._people,
             ("POST", "people"): self._people_action,
+            ("GET", "devices"): self._devices,
+            ("POST", "devices"): self._devices_action,
             ("GET", "settings"): self._settings,
             ("GET", "purge"): self._purge_confirm,
             ("POST", "purge"): self._purge,
@@ -422,86 +427,202 @@ class WebApp:
             return self._redirect("people", err=str(err))
         return self._redirect("people", msg=message)
 
-    # --- settings ---------------------------------------------------------
+    # --- devices ----------------------------------------------------------
 
     def _watched_entities(self, conn) -> list[str]:
-        """Entities that hold health values for the configured devices."""
-        watched = {d.ha_device_id for d in self.config.devices}
+        """Entities that hold health values for the watched devices."""
         entities: set[str] = set()
-        for row in db.list_devices(conn):
-            if row["ha_device_id"] in watched:
-                config = json.loads(row["config"])
-                entities.update((config.get("metrics") or {}).values())
-                entities.update(config.get("related") or [])
+        for row in db.list_devices(conn, watched=True):
+            config = json.loads(row["config"])
+            entities.update((config.get("metrics") or {}).values())
+            entities.update(config.get("related") or [])
         return sorted(entities)
+
+    def _device_block(self, row, tz, *, note: str = "", watched: bool = True) -> Safe:
+        config = json.loads(row["config"])
+        metrics = config.get("metrics") or {}
+        mapping_rows = join(
+            Safe(
+                f'<tr><th scope="row">{esc(present.metric_label(metric))}</th>'
+                f"<td><code>{esc(metrics[metric])}</code></td></tr>"
+            )
+            for metric in present.sort_metrics(metrics)
+        )
+        other = [
+            *(f"{entity}: {reason}" for entity, reason in sorted((config.get("ignored") or {}).items())),
+            *(f"{entity}: not mapped" for entity in config.get("unmapped") or []),
+        ]
+        last = row["last_ingested_at"]
+        return render(
+            "device_block.html",
+            name=row["name"],
+            kind=present.device_kind_label(row["kind"]),
+            ha_device_id=row["ha_device_id"] or "",
+            last_ingested=present.local_time(last, tz) if last else "Never",
+            measurements=row["measurements"],
+            note=Safe(f'<p class="flash error">{esc(note)}</p>') if note else "",
+            mapping=Safe(f'<table class="facts">{mapping_rows}</table>') if mapping_rows else "",
+            other=Safe(
+                "<details><summary>Entities not ingested</summary><ul>"
+                + join(Safe(f"<li><code>{esc(line)}</code></li>") for line in other)
+                + "</ul></details>"
+            )
+            if other
+            else "",
+            action="unwatch" if watched else "watch",
+            action_label="Stop watching" if watched else "Watch again",
+        )
+
+    def _devices(self, request: Request, conn) -> Response:
+        status = self.status.snapshot()
+        tz = self._tz()
+        query = request.q("q")
+        rows = db.list_devices(conn)
+        watched_ids = {row["ha_device_id"] for row in rows if row["watched"]}
+
+        watched_blocks = [
+            self._device_block(row, tz, note=status["device_notes"].get(row["ha_device_id"], ""))
+            for row in rows
+            if row["watched"]
+        ]
+        if not watched_blocks:
+            watched_blocks = [Safe('<p class="empty">No devices are watched yet. Choose them from the list below.</p>')]
+        earlier = [self._device_block(row, tz, watched=False) for row in rows if not row["watched"]]
+        earlier_block = Safe("")
+        if earlier:
+            earlier_block = Safe(
+                "<h2>No longer watched</h2>"
+                '<p class="hint">Their measurements are kept.</p>' + join(earlier)
+            )
+
+        candidates = status["candidates"]
+        if candidates is None:
+            found = Safe(
+                '<p class="empty">The list appears once the app has connected to Home Assistant. '
+                'The connection status is on the <a href="settings">Settings</a> page.</p>'
+            )
+        else:
+            needle = query.lower()
+            shown = [
+                c
+                for c in candidates
+                if not needle or needle in f"{c['name']} {c['manufacturer']} {c['model']}".lower()
+            ]
+            order = {kind: index for index, kind in enumerate(sources.KINDS)}
+            supported = sorted(
+                (c for c in shown if c["kind"]), key=lambda c: (order.get(c["kind"], 99), c["name"].lower())
+            )
+            unsupported = sorted((c for c in shown if not c["kind"]), key=lambda c: c["name"].lower())
+
+            def row(candidate: dict) -> Safe:
+                detail = " ".join(part for part in (candidate["manufacturer"], candidate["model"]) if part)
+                if candidate["via"]:
+                    detail = f"{detail} · part of {candidate['via']}".strip(" ·")
+                if not candidate["kind"]:
+                    kind = Safe(f'Unsupported <span class="hint">({esc(candidate["reason"])})</span>')
+                    action = Safe("")
+                elif candidate["id"] in watched_ids:
+                    kind = present.device_kind_label(candidate["kind"])
+                    action = Safe('<span class="state ok">Watched</span>')
+                else:
+                    kind = present.device_kind_label(candidate["kind"])
+                    action = render("candidate_action.html", id=candidate["id"], q=query)
+                return render(
+                    "candidate_row.html",
+                    name=candidate["name"],
+                    detail=detail,
+                    kind=kind,
+                    action=action,
+                )
+
+            parts = []
+            if supported:
+                parts.append(render("candidate_table.html", rows=join(row(c) for c in supported)))
+            else:
+                parts.append(
+                    Safe(
+                        '<p class="empty">No supported device found'
+                        + (" for this filter" if needle else "")
+                        + ". The app supports blood pressure monitors, scales and temperature sensors.</p>"
+                    )
+                )
+            if unsupported:
+                noun = "device" if len(unsupported) == 1 else "devices"
+                parts.append(
+                    Safe(
+                        # Open when filtering, so a searched-for device is shown
+                        # with the reason it is not supported.
+                        f'<details{" open" if needle else ""}><summary>{len(unsupported)} {noun} '
+                        "the app does not support</summary>"
+                        + render("candidate_table.html", rows=join(row(c) for c in unsupported))
+                        + "</details>"
+                    )
+                )
+            found = join(parts)
+
+        content = render(
+            "devices.html",
+            watched=join(watched_blocks),
+            earlier=earlier_block,
+            as_of=(
+                f"As of {present.local_time(status['candidates_at'], tz)}."
+                if status["candidates_at"]
+                else ""
+            ),
+            q=query,
+            found=found,
+        )
+        return self._page("Devices", content, request, current="devices")
+
+    def _devices_action(self, request: Request, conn) -> Response:
+        action = request.f("action")
+        ha_device_id = request.f("id")
+        target = "devices" + (f"?{urlencode({'q': request.f('q')})}" if request.f("q") else "")
+        if action == "refresh":
+            before = self.status.snapshot()["candidates_at"]
+            self.status.request_resync()
+            # The answer normally arrives within a second; do not make the
+            # browser wait for a Home Assistant that is not there.
+            deadline = time.monotonic() + REFRESH_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                if self.status.snapshot()["candidates_at"] != before:
+                    return self._redirect(target, msg="Device list refreshed.")
+                time.sleep(0.1)
+            return self._redirect(target, err="Home Assistant has not answered yet. The list updates when it does.")
+        if action == "watch":
+            candidate = self.status.candidate(ha_device_id)
+            if candidate is None:
+                return self._redirect(target, err="That device is not in Home Assistant's list. Refresh the list and try again.")
+            if not candidate["kind"]:
+                return self._redirect(target, err=f"{candidate['name']} is not supported: {candidate['reason']}.")
+            db.watch_device(
+                conn,
+                kind=candidate["kind"],
+                name=candidate["name"],
+                ha_device_id=ha_device_id,
+                config=candidate["config"],
+            )
+            self.status.request_resync()
+            return self._redirect(target, msg=f"Now watching {candidate['name']}.")
+        if action == "unwatch":
+            row = next((r for r in db.list_devices(conn, watched=True) if r["ha_device_id"] == ha_device_id), None)
+            if row is None or not db.unwatch_device(conn, ha_device_id):
+                return self._redirect(target, err="That device is not being watched.")
+            self.status.request_resync()
+            kept = " Its measurements are kept." if row["measurements"] else ""
+            return self._redirect(target, msg=f"Stopped watching {row['name']}.{kept}")
+        return self._redirect(target, err="Unknown action.")
+
+    # --- settings ---------------------------------------------------------
 
     def _settings(self, request: Request, conn) -> Response:
         status = self.status.snapshot()
         tz = self._tz()
-        rows = {row["ha_device_id"]: row for row in db.list_devices(conn)}
-        blocks = []
-        for device in self.config.devices:
-            row = rows.pop(device.ha_device_id, None)
-            config = json.loads(row["config"]) if row else {}
-            note = status["device_notes"].get(device.ha_device_id, "")
-            if row is None and not note:
-                note = "Not resolved yet: waiting for a connection to Home Assistant."
-            metrics = config.get("metrics") or {}
-            mapping_rows = join(
-                Safe(f'<tr><th scope="row">{esc(present.metric_label(metric))}</th><td><code>{esc(entity)}</code></td></tr>')
-                for metric, entity in (
-                    (metric, metrics[metric]) for metric in present.sort_metrics(metrics)
-                )
-            )
-            other = [
-                *(f"{entity}: {reason}" for entity, reason in sorted((config.get("ignored") or {}).items())),
-                *(f"{entity}: not mapped" for entity in config.get("unmapped") or []),
-            ]
-            blocks.append(
-                render(
-                    "device_block.html",
-                    name=row["name"] if row else (device.name or device.ha_device_id),
-                    kind=present.DEVICE_KIND_LABELS.get(device.kind, device.kind),
-                    ha_device_id=device.ha_device_id,
-                    last_ingested=present.local_time(row["last_ingested_at"], tz) if row and row["last_ingested_at"] else "Never",
-                    measurements=row["measurements"] if row else 0,
-                    note=Safe(f'<p class="flash error">{esc(note)}</p>') if note else "",
-                    mapping_rows=mapping_rows or Safe('<tr><td colspan="2" class="empty">No entities mapped.</td></tr>'),
-                    other=Safe(
-                        "<details><summary>Entities not ingested</summary><ul>"
-                        + join(Safe(f"<li><code>{esc(line)}</code></li>") for line in other)
-                        + "</ul></details>"
-                    )
-                    if other
-                    else "",
-                )
-            )
-        for row in rows.values():
-            blocks.append(
-                render(
-                    "device_block.html",
-                    name=row["name"],
-                    kind=present.DEVICE_KIND_LABELS.get(row["kind"], row["kind"]),
-                    ha_device_id=row["ha_device_id"] or "",
-                    last_ingested=present.local_time(row["last_ingested_at"], tz) if row["last_ingested_at"] else "Never",
-                    measurements=row["measurements"],
-                    note=Safe('<p class="hint">No longer in the app options. Its measurements are kept.</p>'),
-                    mapping_rows=Safe('<tr><td colspan="2" class="empty">Not watched.</td></tr>'),
-                    other="",
-                )
-            )
-        if not blocks:
-            blocks = [
-                Safe(
-                    '<p class="empty">No devices configured. Add them under <code>devices</code> '
-                    "in the app configuration, then restart the app.</p>"
-                )
-            ]
-
         if status["connected"]:
             connection = f"Connected since {present.local_time(status['since'], tz)}"
         else:
             connection = "Not connected"
+        watched = len(db.list_devices(conn, watched=True))
         entities = self._watched_entities(conn)
         exclude = "recorder:\n  exclude:\n    entities:\n" + "".join(f"      - {e}\n" for e in entities)
         content = render(
@@ -512,19 +633,21 @@ class WebApp:
             last_error=Safe(f"<dt>Last error</dt><dd>{esc(status['last_error'])}</dd>") if status["last_error"] else "",
             ha_version=status["ha_version"] or "—",
             time_zone=status["time_zone"] or "Unknown (showing UTC)",
-            devices=join(blocks),
+            watched_text=f"{watched} watched device" + ("" if watched == 1 else "s"),
             entity_count=len(entities),
-            exclude_block=Safe(f"<pre>{esc(exclude)}</pre>") if entities else Safe('<p class="empty">No entities resolved yet.</p>'),
+            exclude_block=Safe(f"<pre>{esc(exclude)}</pre>")
+            if entities
+            else Safe('<p class="empty">Nothing to exclude until a device is watched.</p>'),
             purge_block=Safe('<p><a class="button-link danger" href="purge">Purge HA history…</a></p>')
             if entities
-            else Safe('<p class="empty">Nothing to purge until a device is resolved.</p>'),
+            else Safe('<p class="empty">Nothing to purge until a device is watched.</p>'),
         )
         return self._page("Settings", content, request, current="settings")
 
     def _purge_confirm(self, request: Request, conn) -> Response:
         entities = self._watched_entities(conn)
         if not entities:
-            return self._redirect("settings", err="No watched entities are resolved yet.")
+            return self._redirect("settings", err="No device is watched yet.")
         content = render(
             "purge.html",
             ha_url=self.config.ha_display_url,
@@ -536,7 +659,7 @@ class WebApp:
     def _purge(self, request: Request, conn) -> Response:
         entities = self._watched_entities(conn)
         if not entities:
-            return self._redirect("settings", err="No watched entities are resolved yet.")
+            return self._redirect("settings", err="No device is watched yet.")
         if request.f("confirm") != "yes":
             return self._redirect("purge", err="Tick the box to confirm.")
         try:
