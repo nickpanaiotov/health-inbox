@@ -52,9 +52,9 @@ in [`DOCS.md`](health_inbox/DOCS.md).
 - **Phone sync without an app.** Apple Health can only be written from the
   phone, and App Clips, widgets and web pages cannot do it. A shortcut can.
   The app offers each person's measurements on a second port, to a phone
-  that holds a key. The phone gets the key by scanning a QR code, so nothing
-  is typed or pasted; `app/qr.py` generates that code, since the standard
-  library has no QR encoder either.
+  that holds a key. The phone gets the address and the key by scanning a QR
+  code, so there is no key to copy; `app/qr.py` generates that code, since
+  the standard library has no QR encoder either.
 - **Stores what the device measured.** Pulse pressure, mean arterial
   pressure and the blood pressure category are computed when a page is
   shown.

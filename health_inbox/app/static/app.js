@@ -11,6 +11,19 @@
     select.addEventListener("change", function () { form.submit(); });
   });
 
+  // The pairing code must carry the address this browser uses to reach Home
+  // Assistant. The server sees it only through headers, which a proxy can
+  // hide, so report it once from the window if the two differ.
+  var pairing = document.querySelector(".pairing[data-seen-host]");
+  if (pairing && pairing.dataset.settled !== "yes") {
+    var here = window.location.hostname;
+    if (here && here !== pairing.dataset.seenHost) {
+      var url = new URL(window.location.href);
+      url.searchParams.set("browser", here);
+      window.location.replace(url.toString());
+    }
+  }
+
   var all = document.getElementById("select-all");
   if (all) {
     var boxes = document.querySelectorAll('input[name="ids"][form="bulk"]');

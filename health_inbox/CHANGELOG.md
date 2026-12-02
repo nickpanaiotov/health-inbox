@@ -6,8 +6,9 @@
   into Apple Health on their iPhone, with a shortcut in Apple's Shortcuts
   app and no app to install. The documentation has the steps.
 - A phone is connected by scanning a code on its person's new **Phones**
-  page. Nothing is typed or pasted. Each phone has its own key, which can be
-  revoked there.
+  page. The code carries the address your browser uses to reach Home
+  Assistant and the phone's own key, so there is no key to copy. Each phone
+  has its own key, which can be revoked there.
 - The app now listens on a second port, 8098, for phones on the home
   network. It serves nothing but the sync calls, and nothing at all until a
   phone is connected. Clear the port in the app's Network settings to turn

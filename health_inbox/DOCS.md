@@ -239,9 +239,15 @@ of the household (Share, then Copy iCloud Link or AirDrop).
 If you are looking at Health Inbox on the phone itself, tap **Connect this
 phone** instead of scanning.
 
-Nothing is typed or pasted. The code is shown once, for 15 minutes; the app
-keeps only a fingerprint of the key. The page shows the address the phone
-will use, which you can change if the phone cannot reach it.
+The code is valid for 15 minutes, and the page says how long is left. The
+app keeps only a fingerprint of the key, so a code that has run out cannot
+be shown again: disconnect the phone and connect it once more.
+
+The address in the code is the one your browser uses to reach Home
+Assistant, so open the page from the home network, not from outside. If the
+page is opened from outside, the internal address set in Home Assistant is
+used. The page shows the address, and **Change the address** lets you set
+another if the phone cannot reach it.
 
 On the first run iOS asks whether the shortcut may save a file, connect to
 the address, and write each kind of data to Health. Choose **Always Allow**,

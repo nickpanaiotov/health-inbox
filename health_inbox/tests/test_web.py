@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 import threading
 import unittest
 import urllib.error
@@ -662,39 +663,82 @@ class PhonesPageTests(WebTestCase):
         self.assertNotIn(token, html)  # a key is never shown again
 
     def test_connecting_shows_a_code_that_carries_address_and_key(self):
-        self.status.update(internal_url="http://192.168.1.20:8123")
-        html, _ = self.connect()
+        html, _ = self.connect(**{"x-forwarded-host": "192.168.1.20:8123"})
         token = self.token_in(html)
         # The key in the code is the one that works, and it belongs to Ana.
         self.assertEqual(db.find_link(self.conn, token)["person_name"], "Ana")
         self.assertIn("<svg", html)
-        self.assertIn("<code>http://192.168.1.20:8098</code>", html)
+        self.assertIn("<code>http://192.168.1.20:8098</code>, the address this page was opened through.", html)
         self.assertIn("http%3A%2F%2F192.168.1.20%3A8098%2Fs%2F" + token, html)
         self.assertIn('target="_top"', html)
-        self.assertIn("Nothing is typed or pasted", html)
+        self.assertIn("This code is valid for another 15 minutes.", html)
         # The page shows what the QR code encodes: both are built from one string.
         from app import qr
 
         link = re.search(r'href="(shortcuts://[^"]+)"', html).group(1).replace("&amp;", "&")
         self.assertIn(qr.svg(link, title="Pairing code"), html)
 
-    def test_address_falls_back_to_how_the_page_was_reached_and_can_be_changed(self):
+    def test_the_page_says_how_long_the_code_stays_valid(self):
+        _, location = self.connect()
+        key = re.search(r"key=([^&]+)", location).group(1)
+        for seconds_left, expected in ((14 * 60 + 1, "15 minutes"), (14 * 60, "14 minutes"), (61, "2 minutes"),
+                                       (60, "1 minute."), (5, "1 minute.")):
+            link_id, token, _ = self.app._pairings[key]
+            self.app._pairings[key] = (link_id, token, time.monotonic() + seconds_left)
+            self.assertIn(f"valid for another {expected}", self.text(self.get(location)))
+
+    def test_the_code_uses_the_address_the_browser_reached_home_assistant_on(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        # Home Assistant passes the browser's address on; the app's own is of no use.
         html, location = self.connect(**{"x-forwarded-host": "homeassistant.local:8123", "host": "172.30.33.4:8099"})
-        self.assertIn("<code>http://homeassistant.local:8098</code>", html)
-        html = self.text(self.get(location, host="10.0.0.5:8099"))
-        self.assertIn("<code>http://10.0.0.5:8098</code>", html)
+        self.assertIn("<code>http://homeassistant.local:8098</code>, the address this page was opened through.", html)
+        self.assertIn('data-seen-host="homeassistant.local" data-settled="no"', html)
+        self.assertIn("<code>http://10.0.0.5:8098</code>", self.text(self.get(location, host="10.0.0.5:8099")))
+        # What the page's script reports from the window wins over the headers.
+        reported = self.text(self.get(location + "&browser=192.168.1.20", host="proxy:8099"))
+        self.assertIn("<code>http://192.168.1.20:8098</code>, the address this page was opened through.", reported)
+        self.assertIn('data-seen-host="proxy" data-settled="yes"', reported)
+        self.assertIn("http%3A%2F%2F192.168.1.20%3A8098%2Fs%2F", reported)
+
+    def test_an_address_from_the_internet_is_not_put_in_the_code(self):
         self.status.update(internal_url="http://ha.lan:8123")
-        self.assertIn("<code>http://ha.lan:8098</code>", self.text(self.get(location)))
-        changed = self.text(self.get(location + "&host=192.168.7.7&port=9100"))
-        self.assertIn("<code>http://192.168.7.7:9100</code>", changed)
-        self.assertIn("http%3A%2F%2F192.168.7.7%3A9100%2Fs%2F", changed)
-        # The Supervisor's internal address is never offered to a phone.
+        _, location = self.connect()
+        for headers, query in (
+            ({"x-forwarded-host": "abcdef.ui.nabu.casa"}, ""),
+            ({"x-forwarded-host": "home.example.com"}, ""),
+            ({"host": "8.8.4.4:8123"}, ""),
+            ({"host": "172.30.33.4:8099"}, "&browser=home.example.com"),
+            # The Supervisor's internal address is never offered to a phone.
+            ({"host": "172.30.33.4:8099"}, ""),
+            ({"host": "172.30.32.2"}, "&browser=172.30.32.2"),
+            ({}, "&browser=a%20b%2F.."),
+        ):
+            with self.subTest(headers=headers, query=query):
+                html = self.text(self.get(location + query, **headers))
+                self.assertIn("<code>http://ha.lan:8098</code>, the internal address set in Home Assistant", html)
         self.status.update(internal_url=None)
-        self.assertIn("<code>http://homeassistant.local:8098</code>", self.text(self.get(location, host="172.30.33.4:8099")))
+        html = self.text(self.get(location, **{"x-forwarded-host": "abcdef.ui.nabu.casa"}))
+        self.assertIn("<code>http://homeassistant.local:8098</code>, the usual name of Home Assistant", html)
+
+    def test_the_address_can_be_changed_by_hand(self):
         self.status.update(internal_url="http://ha.lan:8123")
+        _, location = self.connect()
+        changed = self.text(self.get(location + "&host=ha.example.com&port=9100&browser=192.168.1.20"))
+        self.assertIn("<code>http://ha.example.com:9100</code>, the address you entered.", changed)
+        self.assertIn("http%3A%2F%2Fha.example.com%3A9100%2Fs%2F", changed)
+        self.assertIn('data-settled="yes"', changed)
+        self.assertIn("<summary>Change the address</summary>", changed)
         # Nonsense is ignored, not put into the code.
         ignored = self.text(self.get(location + "&host=a%20b%2F..&port=99999"))
         self.assertIn("<code>http://ha.lan:8098</code>", ignored)
+
+    def test_what_counts_as_the_home_network(self):
+        for host in ("homeassistant.local", "HomeAssistant.Local.", "homeassistant", "ha.lan", "ha.home.arpa",
+                     "192.168.1.20", "10.0.0.5", "172.16.4.4", "127.0.0.1", "100.64.0.7", "169.254.3.3"):
+            self.assertTrue(WebApp._on_home_network(host), host)
+        for host in ("abcdef.ui.nabu.casa", "home.example.com", "local.example.com", "8.8.8.8",
+                     "172.30.32.2", "172.30.33.4"):
+            self.assertFalse(WebApp._on_home_network(host), host)
 
     def test_the_code_is_shown_only_to_who_made_it_and_only_for_a_while(self):
         html, location = self.connect()

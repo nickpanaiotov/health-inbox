@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
+import math
 import logging
 import mimetypes
 import os
@@ -41,6 +43,16 @@ PAIRING_SECONDS = 15 * 60
 # The name the shortcut must have on the phone: the pairing link runs it by name.
 SHORTCUT_NAME = "Health Inbox"
 _HOSTNAME = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
+# Names that only resolve on a home network.
+_LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".fritz.box")
+_SUPERVISOR_NETWORK = ipaddress.ip_network("172.30.32.0/23")
+# How the pairing page explains the address it put in the code.
+_ADDRESS_SOURCES = {
+    "browser": "the address this page was opened through",
+    "internal": "the internal address set in Home Assistant, since this page was not opened from the home network",
+    "default": "the usual name of Home Assistant on a home network. Change it if that is not right here",
+    "hand": "the address you entered",
+}
 MAX_FORM_BYTES = 1024 * 1024
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _NAV = (("./", "Measurements"), ("people", "People"), ("devices", "Devices"), ("settings", "Settings"))
@@ -538,31 +550,54 @@ class WebApp:
             )
         return self._redirect(target, err="Unknown action.")
 
-    def _sync_address(self, request: Request) -> tuple[str, int]:
-        """The host and port a phone should use, with the best guess as default.
+    @staticmethod
+    def _on_home_network(host: str) -> bool:
+        """Whether a host name looks like an address on the home network.
 
-        The guess is Home Assistant's own address on the home network, then
-        the address this page was opened through. Both can be overridden,
-        because only the user knows what a phone can reach.
+        The sync port is published there and nowhere else, so an address
+        that leads in from the internet is of no use to a phone.
         """
-        guesses = [
-            urlsplit(self.status.snapshot().get("internal_url") or "").hostname,
-            urlsplit("//" + (request.headers.get("x-forwarded-host") or "")).hostname,
-            urlsplit("//" + (request.headers.get("host") or "")).hostname,
-            "homeassistant.local",
-        ]
-        host = request.q("host") if _HOSTNAME.match(request.q("host")) else ""
-        host = host or next(
-            guess
-            for guess in guesses
-            # An address on the Supervisor's internal network is how Home
-            # Assistant reaches the app, never how a phone does.
-            if guess and _HOSTNAME.match(guess) and not guess.startswith(("172.30.32.", "172.30.33."))
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            name = host.lower().rstrip(".")
+            return "." not in name or name.endswith(_LOCAL_SUFFIXES)
+        # The Supervisor's internal network is how Home Assistant reaches
+        # the app, never how a phone does.
+        return not address.is_global and address not in _SUPERVISOR_NETWORK
+
+    def _sync_address(self, request: Request) -> tuple[str, int, str, str]:
+        """The address a phone should use: (host, port, where the host came from, seen).
+
+        The host is the one the browser itself uses to reach Home Assistant,
+        which is the address known to work on this network. The server reads
+        it from the request headers, and the page's script reports it from
+        `window.location` (the `browser` parameter) in case a proxy on the
+        way hid it. `seen` is what the headers said, for that script to
+        compare. If the browser came in from the internet, Home Assistant's
+        internal URL is used. A host given by hand wins over all of that.
+        """
+        seen = (
+            urlsplit("//" + (request.headers.get("x-forwarded-host") or "")).hostname
+            or urlsplit("//" + (request.headers.get("host") or "")).hostname
+            or ""
         )
+        candidates = [
+            ("browser", request.q("browser")),
+            ("browser", seen),
+            ("internal", urlsplit(self.status.snapshot().get("internal_url") or "").hostname or ""),
+        ]
+        if _HOSTNAME.match(request.q("host")):
+            source, host = "hand", request.q("host")
+        else:
+            source, host = next(
+                (c for c in candidates if _HOSTNAME.match(c[1]) and self._on_home_network(c[1])),
+                ("default", "homeassistant.local"),
+            )
         port = _int(request.q("port")) or 0
         if not 1 <= port <= 65535:
             port = self.config.sync_port or 8098
-        return host, port
+        return host, port, source, seen
 
     def _pair(self, request: Request, conn) -> Response:
         link = db.get_link(conn, _int(request.q("link")) or 0)
@@ -574,10 +609,11 @@ class WebApp:
         if entry is None or entry[0] != link["id"] or entry[2] <= time.monotonic():
             content = render("pair_expired.html", phone=link["name"], back=back)
             return self._page("Connect a phone", content, request, current="")
-        host, port = self._sync_address(request)
+        host, port, source, seen = self._sync_address(request)
         sync_url = f"http://{host}:{port}/s/{entry[1]}"
+        minutes = max(1, math.ceil((entry[2] - time.monotonic()) / 60))
         # Opening this link on an iPhone runs the shortcut with the address
-        # as its input, and the shortcut keeps it. Nothing is typed or pasted.
+        # as its input, and the shortcut keeps it.
         deep_link = (
             f"shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(sync_url, safe='')}"
         )
@@ -588,13 +624,18 @@ class WebApp:
             code=Safe(qr.svg(deep_link, title="Pairing code")),
             deep_link=deep_link,
             address=f"http://{host}:{port}",
+            address_source=_ADDRESS_SOURCES[source],
             host=host,
             port=port,
+            # For the page's script: what the server took the browser's
+            # address to be, and whether the address was already settled.
+            seen=seen,
+            settled="yes" if request.q("host") or request.q("browser") else "no",
             link=link["id"],
             key=request.q("key"),
             back=back,
             shortcut=SHORTCUT_NAME,
-            minutes=PAIRING_SECONDS // 60,
+            validity=f"{minutes} minute" + ("" if minutes == 1 else "s"),
         )
         return self._page("Connect a phone", content, request, current="")
 
