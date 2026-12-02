@@ -2,7 +2,7 @@
 
 This file is the working context for building **Health Inbox**, a Home Assistant app (formerly "add-on") that takes health measurements out of Home Assistant, stores them in its own SQLite database, and lets a person assign each measurement to a household member through a web UI.
 
-Read the whole file before writing code. It describes the app as built (version 0.5.1). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
+Read the whole file before writing code. It describes the app as built (version 0.5.2). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
 
 ## Ground rules
 
@@ -345,7 +345,7 @@ The shortcut is handed out ready made. The owner had it generated on iOS 27 by d
 
 `shortcut/Health Inbox.unsigned.shortcut` is a readable copy of what the link serves, the 29 actions as a property list, read from iCloud's record of the shared shortcut. It differs from the hand recipe in form, not in effect: it keeps the address in a variable, and reads keys of the JSON answer directly where the recipe uses "Get Dictionary Value". The file holds no address and no key. `shortcut/README.md` says how to replace it, and how to sign a copy on a Mac should the link ever be gone.
 
-**Verify** on a real iPhone; it could not be built or run where the app was developed. To confirm: the link adds the shortcut, the blood pressure action stores the right systolic value (the file gives its first value the unit `Pa` and its second `mmHg`), the Storage actions behave as the recipe says, the scan action returns the code's text, "Get Contents of URL" is answered with JSON and not with the browser page, "Log Health Sample" accepts the three types and the date as given, a personal automation runs it unattended, and a shared copy arrives without a stored address.
+**Verify** on a real iPhone; it could not be built or run where the app was developed. The owner has since run it on iOS 27 against the real app, through an https address on a reverse proxy: the link adds the shortcut, "Connect this phone" runs it, and weights, heart rates and the diastolic value arrived right. The systolic value arrived as 1: the generated shortcut gave it the unit `Pa`. The owner set it to mmHg and shared the shortcut again; 0.5.2 hands out that one, and the test requires mmHg for both values. Still to confirm: the corrected systolic value in Apple Health, the Storage actions behave as the recipe says, the scan action returns the code's text, "Get Contents of URL" is answered with JSON and not with the browser page, "Log Health Sample" accepts the three types and the date as given, a personal automation runs it unattended, and a shared copy arrives without a stored address.
 
 **Android.** Not covered. Health Connect accepts data only from an installed app, and Google's Instant Apps, the counterpart of App Clips, were discontinued at the end of 2025.
 
@@ -395,7 +395,7 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 9. **Sensors by hand:** a Sensors page per device with a menu per sensor, replacing the last free-text option.
 10. **Temperature removed:** the kind, its grouping rule and its fixtures. Stored temperature measurements are kept.
 11. **Statistics purged too:** "Purge HA history" also clears HA's long-term statistics (0.4.1).
-12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0); a Phones tab (0.5.1).
+12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0); a Phones tab (0.5.1); the shortcut with the right blood pressure unit (0.5.2).
 
 Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Still open on the real system:
 

@@ -4,7 +4,7 @@ The shortcut that copies a person's measurements into Apple Health on their
 iPhone. Phones get it from Apple's page for it while they are being
 connected:
 
-https://www.icloud.com/shortcuts/711b74182f994f498b1de7a5c6f26e56
+https://www.icloud.com/shortcuts/b1f6312c3fb040cd852d74fb3aa4c1a2
 
 The app offers that link on the pairing page and on the page a phone sees
 after scanning the code. It is `SHORTCUT_LINK` in `health_inbox/app/sync.py`.
@@ -26,13 +26,18 @@ It was made on iOS 27 by describing it to Siri in the Shortcuts app. The
 description is in `health_inbox/DOCS.md`, under "Making the shortcut
 yourself".
 
-## Still to check on a phone
+## What was checked on a phone
 
-The tests cover the steps, not what Apple Health does with them. In the
-blood pressure action the file names the type "Systolic Blood Pressure" and
-gives the first value the unit `Pa` and the second `mmHg`. Whether the
-Health app shows the right systolic value has to be seen on a phone. If
-not, set the unit to mmHg in the editor and share the shortcut again.
+The owner added the shortcut from its link on iOS 27 and connected a phone
+with it. Weights, blood pressures and heart rates arrived in Apple Health.
+
+The first version, as Siri generated it, gave the systolic value of the
+blood pressure the unit `Pa` and the diastolic `mmHg`. Health stored a
+systolic 128 as 1. The owner set the unit to mmHg and shared the shortcut
+again; that is the only difference between the two versions, and a test now
+requires mmHg for both values.
+
+Not confirmed yet: that a personal automation runs it unattended.
 
 ## Replacing it
 

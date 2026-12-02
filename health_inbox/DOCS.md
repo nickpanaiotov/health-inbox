@@ -297,7 +297,7 @@ Create a shortcut named "Health Inbox".
 3. Get Contents of URL for that stored address. The answer is JSON.
 4. If the JSON value for "error" is "not found", Delete Stored Content "address" and stop the shortcut.
 5. Repeat with each item in the JSON list "weight": Log Health Sample of type Weight, value = the item's "value" in kg, date = the item's "date". Then Get Contents of URL for the item's "ack".
-6. Repeat with each item in the list "blood_pressure": Log Health Sample of type Blood Pressure, systolic = the item's "systolic", diastolic = the item's "diastolic", date = the item's "date". Then Get Contents of URL for the item's "ack".
+6. Repeat with each item in the list "blood_pressure": Log Health Sample of type Blood Pressure, systolic = the item's "systolic" in mmHg, diastolic = the item's "diastolic" in mmHg, date = the item's "date". Then Get Contents of URL for the item's "ack".
 7. Repeat with each item in the list "heart_rate": Log Health Sample of type Heart Rate, value = the item's "value", date = the item's "date". Then Get Contents of URL for the item's "ack".
 
 Show no alerts, notifications or results.
@@ -305,7 +305,7 @@ Show no alerts, notifications or results.
 
 Check what it made: each loop holds a Log Health Sample and a Get Contents
 of URL, the values are keys of `Repeat Item`, and both values of the blood
-pressure are in mmHg.
+pressure are in mmHg. A systolic value in Pa is stored in Health as 1.
 
 **By hand.** In the Shortcuts app, create a shortcut and name it exactly **Health
 Inbox**. Add these actions in this order. The names are the ones the

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.2
+
+- The ready-made shortcut stored the systolic value of a blood pressure in
+  the wrong unit, and Apple Health showed it as 1. "Add the shortcut" now
+  leads to a corrected shortcut.
+- If you added the shortcut from 0.5.0 or 0.5.1: open it in the Shortcuts
+  app and set the unit of the first value of the blood pressure action to
+  mmHg, or delete it and add it again from the pairing page. The wrong
+  entries stay in Apple Health until you remove them there. To send the
+  blood pressures again, disconnect the phone and connect it once more.
+
 ## 0.5.1
 
 - A **Phones** tab. It lists every connected phone with its person and has

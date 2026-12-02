@@ -52,7 +52,9 @@ class ShortcutTests(test_sync.SyncTestCase):
         self.assertEqual(by_type["Heart Rate"]["quantity"], {"value": 64, "unit": "count/min"})
         pressure = next(sample for kind, sample in by_type.items() if "Blood Pressure" in kind)
         self.assertEqual((pressure["quantity"]["value"], pressure["second"]["value"]), (128, 82))
-        self.assertEqual(pressure["second"]["unit"], "mmHg")
+        # Both in mmHg. A first version had Pa for the systolic value, and
+        # Apple Health stored 128 as 1.
+        self.assertEqual((pressure["quantity"]["unit"], pressure["second"]["unit"]), ("mmHg", "mmHg"))
         self.assertEqual(pressure["date"], "2026-02-03T08:09:00+02:00")
         # One fetch, then one acknowledgement per sample, and the app has them all.
         self.assertEqual(len(phone.requests), 4)
