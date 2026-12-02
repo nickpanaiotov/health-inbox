@@ -42,9 +42,12 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db.MIGRATIONS))
-        self.assertEqual(len(db.MIGRATIONS), 3)
+        self.assertEqual(len(db.MIGRATIONS), 4)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        self.assertLessEqual({"person", "device", "measurement", "value", "ingest_cursor", "entity_override"}, tables)
+        self.assertLessEqual(
+            {"person", "device", "measurement", "value", "ingest_cursor", "entity_override", "sync_link", "sync_delivery"},
+            tables,
+        )
         self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
 
     def test_running_again_changes_nothing(self):

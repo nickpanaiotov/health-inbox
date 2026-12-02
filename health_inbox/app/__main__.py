@@ -9,6 +9,7 @@ import threading
 
 from . import __version__, config as config_module, db
 from .ingest import Ingestor, Status
+from .sync import SyncApp, make_sync_server
 from .web import WebApp, make_server
 
 _LOG = logging.getLogger("app")
@@ -21,15 +22,26 @@ async def _run(config: config_module.Config) -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
 
-    server = make_server(WebApp(config, status))
-    thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
-    thread.start()
+    servers = [make_server(WebApp(config, status))]
     _LOG.info("Web UI listening on %s:%s", config.host, config.port)
+    if config.sync_port:
+        # A second, separate listener: phones reach it directly on the home
+        # network, without Home Assistant's login, and it serves nothing but
+        # the token-protected sync calls.
+        try:
+            servers.append(make_sync_server(SyncApp(config, status)))
+            _LOG.info("Phone sync listening on %s:%s", config.sync_host, config.sync_port)
+        except OSError as err:
+            # The rest of the app is worth more than this one port.
+            _LOG.error("Phone sync is off: cannot listen on port %s: %s", config.sync_port, err)
+    for index, server in enumerate(servers):
+        threading.Thread(target=server.serve_forever, name=f"http-{index}", daemon=True).start()
     try:
         await Ingestor(config, status).run(stop)
     finally:
-        server.shutdown()
-        server.server_close()
+        for server in servers:
+            server.shutdown()
+            server.server_close()
 
 
 def main() -> None:

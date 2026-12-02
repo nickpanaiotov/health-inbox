@@ -7,8 +7,10 @@ task and a handful of web requests.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -85,6 +87,29 @@ MIGRATIONS: tuple[str, ...] = (
       metric        TEXT NOT NULL
     );
     CREATE INDEX entity_override_device ON entity_override(ha_device_id);
+    """,
+    # 4: phones that fetch one person's measurements, and what each has been
+    # sent. Only a hash of a phone's token is kept: the database is in backups
+    # and can be downloaded. One measurement can yield several samples on the
+    # phone (blood pressure and heart rate), each acknowledged separately.
+    """
+    CREATE TABLE sync_link (
+      id            INTEGER PRIMARY KEY,
+      person_id     INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+      name          TEXT NOT NULL,
+      token_hash    TEXT NOT NULL UNIQUE,
+      created_at    TEXT NOT NULL,
+      since         TEXT,
+      last_seen_at  TEXT
+    );
+    CREATE TABLE sync_delivery (
+      link_id         INTEGER NOT NULL REFERENCES sync_link(id) ON DELETE CASCADE,
+      measurement_id  INTEGER NOT NULL REFERENCES measurement(id) ON DELETE CASCADE,
+      sample          TEXT NOT NULL,
+      delivered_at    TEXT NOT NULL,
+      PRIMARY KEY (link_id, measurement_id, sample)
+    );
+    CREATE INDEX sync_delivery_measurement ON sync_delivery(measurement_id);
     """,
 )
 
@@ -535,6 +560,145 @@ def delete_measurement(conn: sqlite3.Connection, measurement_id: int) -> bool:
     with conn:
         cur = conn.execute("DELETE FROM measurement WHERE id = ?", (measurement_id,))
     return cur.rowcount > 0
+
+
+# --- phone links ------------------------------------------------------------
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_link(
+    conn: sqlite3.Connection, person_id: int, name: str, *, include_history: bool = True
+) -> tuple[int, str]:
+    """Register a phone for a person. Returns the link id and its token.
+
+    The token is returned once and never stored: only its hash is. With
+    `include_history` off the phone gets measurements taken from now on.
+    """
+    name = " ".join(name.split())
+    if not name:
+        raise DbError("Give the phone a name.")
+    if len(name) > 80:
+        raise DbError("That name is too long (80 characters at most).")
+    person = get_person(conn, person_id)
+    if person is None:
+        raise DbError("That person no longer exists.")
+    token = secrets.token_urlsafe(32)
+    now = utcnow()
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO sync_link (person_id, name, token_hash, created_at, since) VALUES (?, ?, ?, ?, ?)",
+            (person_id, name, _token_hash(token), now, None if include_history else now),
+        )
+    return int(cur.lastrowid), token
+
+
+def find_link(conn: sqlite3.Connection, token: str) -> sqlite3.Row | None:
+    """The link a token belongs to, with the person's name, or None."""
+    return conn.execute(
+        """
+        SELECT l.*, p.name AS person_name FROM sync_link l JOIN person p ON p.id = l.person_id
+        WHERE l.token_hash = ?
+        """,
+        (_token_hash(token),),
+    ).fetchone()
+
+
+def get_link(conn: sqlite3.Connection, link_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT l.*, p.name AS person_name FROM sync_link l JOIN person p ON p.id = l.person_id
+        WHERE l.id = ?
+        """,
+        (link_id,),
+    ).fetchone()
+
+
+def list_links(conn: sqlite3.Connection, person_id: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        """
+        SELECT l.*,
+               (SELECT COUNT(DISTINCT d.measurement_id) FROM sync_delivery d WHERE d.link_id = l.id)
+                 AS measurements_sent
+        FROM sync_link l WHERE l.person_id = ? ORDER BY l.created_at, l.id
+        """,
+        (person_id,),
+    ).fetchall()
+
+
+def count_links(conn: sqlite3.Connection) -> dict[int, int]:
+    """Number of linked phones per person id."""
+    return {
+        row["person_id"]: row["phones"]
+        for row in conn.execute("SELECT person_id, COUNT(*) AS phones FROM sync_link GROUP BY person_id")
+    }
+
+
+def delete_link(conn: sqlite3.Connection, link_id: int) -> bool:
+    with conn:
+        cur = conn.execute("DELETE FROM sync_link WHERE id = ?", (link_id,))
+    return cur.rowcount > 0
+
+
+def touch_link(conn: sqlite3.Connection, link_id: int) -> None:
+    with conn:
+        conn.execute("UPDATE sync_link SET last_seen_at = ? WHERE id = ?", (utcnow(), link_id))
+
+
+def link_measurements(conn: sqlite3.Connection, link: sqlite3.Row) -> list[Measurement]:
+    """The measurements a phone is entitled to: its person's, oldest first."""
+    filters = Filters(person=str(link["person_id"]), since=link["since"])
+    return list(reversed(list_measurements(conn, filters)))
+
+
+def delivered_samples(conn: sqlite3.Connection, link_id: int) -> set[tuple[int, str]]:
+    return {
+        (row["measurement_id"], row["sample"])
+        for row in conn.execute("SELECT measurement_id, sample FROM sync_delivery WHERE link_id = ?", (link_id,))
+    }
+
+
+def mark_delivered(conn: sqlite3.Connection, link: sqlite3.Row, measurement_id: int, sample: str) -> bool:
+    """Record that a phone stored one sample of a measurement.
+
+    Returns False when the measurement is not this phone's person's, so a
+    phone can only acknowledge what it was offered. Repeating is harmless.
+    """
+    with conn:
+        owner = conn.execute(
+            "SELECT person_id FROM measurement WHERE id = ?", (measurement_id,)
+        ).fetchone()
+        if owner is None or owner["person_id"] != link["person_id"]:
+            return False
+        conn.execute(
+            """
+            INSERT INTO sync_delivery (link_id, measurement_id, sample, delivered_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT (link_id, measurement_id, sample) DO NOTHING
+            """,
+            (link["id"], measurement_id, sample, utcnow()),
+        )
+    return True
+
+
+def deliveries(conn: sqlite3.Connection, measurement_ids: Sequence[int]) -> dict[int, list[sqlite3.Row]]:
+    """Where measurements have been sent: per measurement, one row per phone."""
+    found: dict[int, list[sqlite3.Row]] = {}
+    for start in range(0, len(measurement_ids), 500):
+        chunk = list(measurement_ids[start : start + 500])
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(
+            f"""
+            SELECT d.measurement_id, l.name AS phone, p.name AS person_name, MAX(d.delivered_at) AS delivered_at
+            FROM sync_delivery d JOIN sync_link l ON l.id = d.link_id JOIN person p ON p.id = l.person_id
+            WHERE d.measurement_id IN ({marks})
+            GROUP BY d.measurement_id, l.id ORDER BY delivered_at
+            """,
+            chunk,
+        ):
+            found.setdefault(row["measurement_id"], []).append(row)
+    return found
 
 
 def snapshot(conn: sqlite3.Connection, target_path: str) -> None:
