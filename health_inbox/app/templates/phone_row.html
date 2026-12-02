@@ -1,4 +1,5 @@
 <tr>
+  $person_cell
   <td>$name</td>
   <td class="nowrap">$created</td>
   <td>$scope</td>
@@ -7,6 +8,7 @@
   <td class="action">
     <form class="inline" method="post" action="phones">
       <input type="hidden" name="person" value="$person">
+      <input type="hidden" name="from" value="$origin">
       <input type="hidden" name="id" value="$id">
       <button type="submit" name="action" value="delete" class="danger">Disconnect</button>
     </form>

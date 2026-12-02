@@ -189,10 +189,10 @@ What to know before you start:
 
 The phone needs iOS 27 or later.
 
-1. In Health Inbox, open **People** and click the number in the **Phones**
-   column of the person the phone belongs to.
-2. Give the phone a name and press **Connect**. Untick "Also send what was
-   measured before now" if only new measurements should go to the phone.
+1. In Health Inbox, open the **Phones** tab.
+2. Choose the person the phone belongs to and press **Connect**. A name for
+   the phone is optional. Untick "Also send what was measured before now" if
+   only new measurements should go to the phone.
 3. A code appears. Open the Camera on the phone, point it at the code, and
    tap the link it shows. A page opens on the phone.
 4. Tap **Add the shortcut**, and add it in the Shortcuts app. This is needed
@@ -267,8 +267,9 @@ What to know:
 
 ### Managing phones
 
-The **Phones** page of a person lists each connected phone, when it last
-fetched, and how many measurements it has stored. **Disconnect** makes a
+The **Phones** tab lists each connected phone with its person, when it
+last fetched, and how many measurements it has stored. The number in the
+Phones column of the People page shows one person's phones. **Disconnect** makes a
 phone's key useless at once. What the phone already stored stays there.
 
 A measurement's page shows which phones it was sent to.
