@@ -646,6 +646,51 @@ class PhonesPageTests(WebTestCase):
         self.assertIn(f'<a href="phones?person={self.boris}">0</a>', html)
         self.assertEqual(self.get("phones?person=999").status, 404)
 
+    def test_the_phones_tab_lists_every_phone_and_connects_one(self):
+        empty = self.text(self.get("phones"))
+        self.assertIn('<a href="phones" aria-current="page">Phones</a>', empty)
+        self.assertIn("No phone is connected yet.", empty)
+        # Whoever is not archived can be chosen.
+        archived = db.create_person(self.conn, "Zed")
+        db.set_person_archived(self.conn, archived, True)
+        empty = self.text(self.get("phones"))
+        self.assertIn(f'<option value="{self.ana}">Ana</option>', empty)
+        self.assertIn(f'<option value="{self.boris}">Boris</option>', empty)
+        self.assertNotIn("Zed</option>", empty)
+        db.create_link(self.conn, self.boris, "Boris's phone")
+        _, token = db.create_link(self.conn, self.ana, "Ana's iPhone")
+        html = self.text(self.get("phones"))
+        self.assertLess(html.index("<td>Ana</td>"), html.index("<td>Boris</td>"))  # grouped by person
+        self.assertIn("Ana&#x27;s iPhone", html)
+        self.assertIn("Boris&#x27;s phone", html)
+        self.assertEqual(html.count('value="delete" class="danger">Disconnect</button>'), 2)
+        self.assertNotIn(token, html)
+        # Connecting from the tab leads to the code. Without a name the phone is called after its person.
+        response = self.post("phones", {"action": "create", "from": "all", "person": self.boris, "name": "", "history": "yes"})
+        location = dict(response.headers)["Location"]
+        self.assertTrue(location.startswith("pair?link="), location)
+        page = self.text(self.get(location))
+        self.assertIn("Connect Boris&#x27;s iPhone", page)
+        self.assertIn('<a href="phones" aria-current="page">Phones</a>', page)
+        # Disconnecting from the tab comes back to the tab.
+        link_id = db.list_links(self.conn, self.ana)[0]["id"]
+        response = self.post("phones", {"action": "delete", "from": "all", "person": self.ana, "id": link_id})
+        self.assertTrue(dict(response.headers)["Location"].startswith("phones?msg="))
+        after = self.text(self.follow(response))
+        self.assertIn("Disconnected Ana&#x27;s iPhone.", after)
+        self.assertNotIn("<td>Ana</td>", after)  # her row is gone; Boris keeps his two
+        self.assertEqual(after.count('value="delete" class="danger">Disconnect</button>'), 2)
+        # A mistake made on the tab is reported on the tab.
+        response = self.post("phones", {"action": "create", "from": "all", "person": 999, "name": ""})
+        self.assertTrue(dict(response.headers)["Location"].startswith("phones?err="))
+
+    def test_the_phones_tab_without_people_points_to_the_people_page(self):
+        for person in (self.ana, self.boris):
+            db.delete_person(self.conn, person)
+        html = self.text(self.get("phones"))
+        self.assertIn('Add a person on the <a href="people">People</a> page first.', html)
+        self.assertNotIn('name="history"', html)
+
     def test_phones_page(self):
         html = self.text(self.get(f"phones?person={self.ana}"))
         for expected in ("Phones of Ana", "No phone is connected yet.", 'value="Ana&#x27;s iPhone"',

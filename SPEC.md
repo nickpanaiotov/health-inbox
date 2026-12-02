@@ -2,7 +2,7 @@
 
 This file is the working context for building **Health Inbox**, a Home Assistant app (formerly "add-on") that takes health measurements out of Home Assistant, stores them in its own SQLite database, and lets a person assign each measurement to a household member through a web UI.
 
-Read the whole file before writing code. It describes the app as built (version 0.5.0). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
+Read the whole file before writing code. It describes the app as built (version 0.5.1). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
 
 ## Ground rules
 
@@ -282,6 +282,8 @@ Server-rendered pages under ingress. Every page sits at the top level of the app
 
 **People.** List, create, rename, archive, restore. Archived people disappear from the assign menus but keep their measurements and stay available as a filter. Hard delete is allowed only for a person with no measurements. Each person has a Phones page, reached from a count in the list: the phones connected for them, with when each last fetched and how many measurements it stored, a "Disconnect" button, and a form to connect another. Connecting leads to the pairing page (see [Phone sync](#phone-sync)).
 
+**Phones.** A tab of its own since 0.5.1, because the count on the People page was the only way to the pairing page and the owner did not find it. It lists every connected phone, grouped by person, with the same columns and "Disconnect", and has the form to connect one: a menu of the people who are not archived, an optional name (a phone without one is called "<person>'s iPhone"), and the history tick box. With no people yet it points to the People page. Actions taken on the tab return to the tab.
+
 **Devices.** Where the user chooses what to collect from.
 
 - Watched devices, each with its type, HA device ID, last ingestion time, measurement count, the entity found for every metric, the entities that were not ingested and why, and a "Stop watching" button. Stopping keeps the measurements.
@@ -393,7 +395,7 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 9. **Sensors by hand:** a Sensors page per device with a menu per sensor, replacing the last free-text option.
 10. **Temperature removed:** the kind, its grouping rule and its fixtures. Stored temperature measurements are kept.
 11. **Statistics purged too:** "Purge HA history" also clears HA's long-term statistics (0.4.1).
-12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0).
+12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0); a Phones tab (0.5.1).
 
 Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Still open on the real system:
 

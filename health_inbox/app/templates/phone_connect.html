@@ -1,0 +1,9 @@
+<form class="inline add" method="post" action="phones">
+  <input type="hidden" name="action" value="create">
+  <input type="hidden" name="from" value="all">
+  <label>Person <select name="person">$people</select></label>
+  <label>Name <input type="text" name="name" maxlength="80" placeholder="iPhone" autocomplete="off"></label>
+  <label><input type="checkbox" name="history" value="yes" checked> Also send what was measured before now</label>
+  <button type="submit">Connect</button>
+</form>
+<p class="hint">The next page shows a code for the phone to scan. The phone gets its shortcut on the way. Without a name, the phone is called after its person.</p>

@@ -54,7 +54,13 @@ _ADDRESS_SOURCES = {
 }
 MAX_FORM_BYTES = 1024 * 1024
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-_NAV = (("./", "Measurements"), ("people", "People"), ("devices", "Devices"), ("settings", "Settings"))
+_NAV = (
+    ("./", "Measurements"),
+    ("people", "People"),
+    ("phones", "Phones"),
+    ("devices", "Devices"),
+    ("settings", "Settings"),
+)
 
 
 @dataclass
@@ -488,17 +494,15 @@ class WebApp:
 
     # --- phones -----------------------------------------------------------
 
-    def _phones(self, request: Request, conn) -> Response:
-        person = db.get_person(conn, _int(request.q("person")) or 0)
-        if person is None:
-            raise _NotFound
+    def _phone_rows(self, links, *, everyone: bool) -> Safe:
         tz = self._tz()
-        links = db.list_links(conn, person["id"])
         rows = join(
             render(
                 "phone_row.html",
                 id=link["id"],
-                person=person["id"],
+                person=link["person_id"],
+                person_cell=Safe(f"<td>{esc(link['person_name'])}</td>") if everyone else "",
+                origin="all" if everyone else "",
                 name=link["name"],
                 created=present.local_time(link["created_at"], tz),
                 last_seen=present.local_time(link["last_seen_at"], tz) if link["last_seen_at"] else "Never",
@@ -508,29 +512,57 @@ class WebApp:
             for link in links
         )
         if not links:
-            rows = Safe('<tr><td colspan="6" class="empty">No phone is connected yet.</td></tr>')
-        off = Safe("")
-        if not self.config.sync_port:
-            off = Safe('<p class="flash error">Phone sync is turned off (SYNC_PORT is 0), so a connected phone cannot fetch anything.</p>')
+            rows = Safe(f'<tr><td colspan="{7 if everyone else 6}" class="empty">No phone is connected yet.</td></tr>')
+        return rows
+
+    def _sync_off(self) -> Safe:
+        if self.config.sync_port:
+            return Safe("")
+        return Safe('<p class="flash error">Phone sync is turned off (SYNC_PORT is 0), so a connected phone cannot fetch anything.</p>')
+
+    def _phones(self, request: Request, conn) -> Response:
+        if not request.q("person"):
+            return self._all_phones(request, conn)
+        person = db.get_person(conn, _int(request.q("person")) or 0)
+        if person is None:
+            raise _NotFound
         content = render(
             "phones.html",
             person_name=person["name"],
             person=person["id"],
-            rows=rows,
+            rows=self._phone_rows(db.list_links(conn, person["id"]), everyone=False),
             default_name=f"{person['name']}'s iPhone",
-            off=off,
+            off=self._sync_off(),
         )
-        return self._page(f"Phones of {person['name']}", content, request, current="")
+        return self._page(f"Phones of {person['name']}", content, request, current="phones")
+
+    def _all_phones(self, request: Request, conn) -> Response:
+        """The Phones tab: every connected phone, and the way to connect one."""
+        people = [(str(p["id"]), p["name"]) for p in db.list_people(conn, include_archived=False)]
+        if people:
+            connect = render("phone_connect.html", people=options(people))
+        else:
+            connect = Safe('<p>Add a person on the <a href="people">People</a> page first. A phone is connected to a person.</p>')
+        content = render(
+            "phones_all.html",
+            rows=self._phone_rows(db.list_links(conn), everyone=True),
+            connect=connect,
+            off=self._sync_off(),
+        )
+        return self._page("Phones", content, request, current="phones")
 
     def _phones_action(self, request: Request, conn) -> Response:
         person_id = _int(request.f("person")) or 0
-        target = "phones?" + urlencode({"person": person_id})
+        target = "phones" if request.f("from") == "all" else "phones?" + urlencode({"person": person_id})
         action = request.f("action")
         if action == "create":
+            name = request.f("name")
+            if not name and request.f("from") == "all":
+                # The Phones tab cannot suggest a name before a person is chosen.
+                person = db.get_person(conn, person_id)
+                name = f"{person['name']}'s iPhone" if person else ""
             try:
-                link_id, token = db.create_link(
-                    conn, person_id, request.f("name"), include_history=request.f("history") == "yes"
-                )
+                link_id, token = db.create_link(conn, person_id, name, include_history=request.f("history") == "yes")
             except db.DbError as err:
                 return self._redirect(target, err=str(err))
             key = secrets.token_urlsafe(16)
@@ -624,7 +656,7 @@ class WebApp:
             entry = self._pairings.get(request.q("key"))
         if entry is None or entry[0] != link["id"] or entry[2] <= time.monotonic():
             content = render("pair_expired.html", phone=link["name"], back=back)
-            return self._page("Connect a phone", content, request, current="")
+            return self._page("Connect a phone", content, request, current="phones")
         address, source, seen = self._sync_address(request, conn)
         sync_url = f"{address}/s/{entry[1]}"
         minutes = max(1, math.ceil((entry[2] - time.monotonic()) / 60))
@@ -652,7 +684,7 @@ class WebApp:
             shortcut_link=SHORTCUT_LINK,
             validity=f"{minutes} minute" + ("" if minutes == 1 else "s"),
         )
-        return self._page("Connect a phone", content, request, current="")
+        return self._page("Connect a phone", content, request, current="phones")
 
     # --- devices ----------------------------------------------------------
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- A **Phones** tab. It lists every connected phone with its person and has
+  the form to connect one. Before, the only way in was the number in the
+  Phones column of the People page.
+
 ## 0.5.0
 
 - Phone sync. A person's weight, blood pressure and pulse can be copied

@@ -623,13 +623,16 @@ def get_link(conn: sqlite3.Connection, link_id: int) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def list_links(conn: sqlite3.Connection, person_id: int) -> list[sqlite3.Row]:
+def list_links(conn: sqlite3.Connection, person_id: int | None = None) -> list[sqlite3.Row]:
+    """The phones of one person, or of everyone, grouped by person."""
     return conn.execute(
         """
-        SELECT l.*,
+        SELECT l.*, p.name AS person_name,
                (SELECT COUNT(DISTINCT d.measurement_id) FROM sync_delivery d WHERE d.link_id = l.id)
                  AS measurements_sent
-        FROM sync_link l WHERE l.person_id = ? ORDER BY l.created_at, l.id
+        FROM sync_link l JOIN person p ON p.id = l.person_id
+        WHERE ?1 IS NULL OR l.person_id = ?1
+        ORDER BY p.name COLLATE NOCASE, l.created_at, l.id
         """,
         (person_id,),
     ).fetchall()
