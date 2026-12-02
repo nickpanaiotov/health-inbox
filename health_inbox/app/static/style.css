@@ -151,3 +151,10 @@ table.candidates td { height: 51px; }
 details > summary { cursor: pointer; margin: 12px 0 8px; }
 .entities { columns: 2 320px; }
 .pager { display: flex; gap: 16px; align-items: center; margin-top: 8px; }
+
+.pairing { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin-bottom: 8px; }
+/* Always dark on white, whatever the theme: a scanner needs the contrast. */
+.qr { background: #fff; padding: 4px; border-radius: 8px; line-height: 0; }
+.qr svg { width: min(320px, 80vw); height: auto; }
+.pairing > div:last-child { flex: 1 1 300px; }
+.pairing ol { margin-top: 0; padding-left: 20px; }

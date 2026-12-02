@@ -13,6 +13,9 @@ Withings thermometer, is left to that app.
 
 The app is the system of record. Home Assistant is only the ingestion path.
 
+A person's measurements can be copied on into Apple Health on their iPhone,
+through a shortcut in Apple's Shortcuts app and without installing an app.
+
 User documentation, including how to exclude the entities from the recorder
 and purge their history, is in [`health_inbox/DOCS.md`](health_inbox/DOCS.md).
 
@@ -46,6 +49,12 @@ in [`DOCS.md`](health_inbox/DOCS.md).
   UI is plain server-rendered HTML forms with a few lines of optional script.
 - **One container** holds the backend, the UI and the database at
   `/data/health.db`.
+- **Phone sync without an app.** Apple Health can only be written from the
+  phone, and App Clips, widgets and web pages cannot do it. A shortcut can.
+  The app offers each person's measurements on a second port, to a phone
+  that holds a key. The shortcut scans a QR code for the address and the
+  key and keeps them itself, so there is no key to copy; `app/qr.py` generates that code, since
+  the standard library has no QR encoder either.
 - **Stores what the device measured.** Pulse pressure, mean arterial
   pressure and the blood pressure category are computed when a page is
   shown.
@@ -55,6 +64,7 @@ in [`DOCS.md`](health_inbox/DOCS.md).
 ```
 repository.yaml
 assets/               icon.svg and logo.svg, the sources of the two PNGs below
+shortcut/             a readable copy of the iPhone shortcut that phones add from a link
 health_inbox/
   config.yaml        app manifest: ingress, homeassistant_api, options schema
   icon.png, logo.png shown in the app store and on the app page
@@ -65,6 +75,8 @@ health_inbox/
     config.py        environment and options
     db.py            schema, migrations, queries
     ws.py            WebSocket client (and the server the fake HA uses)
+    qr.py            QR code generator, for the pairing code
+    sync.py          the phone sync API and its listener
     ha.py            Home Assistant WebSocket session and REST call
     ingest.py        subscription, device list, catch-up, reconnect
     sources.py       per-kind detection, entity mapping and grouping rules
@@ -72,6 +84,7 @@ health_inbox/
     render.py, web.py, templates/, static/
   tests/
     fake_ha.py       fake Home Assistant: test fixture and dev target
+    fake_phone.py    does what the phone's shortcut does: test fixture and dev tool
     fixtures/        registry, states, scenarios, state-change sequences
 ```
 
@@ -118,6 +131,8 @@ differs between the two modes.
 | `OPTIONS_PATH` | `/data/options.json` | The app options, which hold only `log_level`. A missing file means the default. |
 | `HOST`, `PORT` | `0.0.0.0`, `8099` | Where the UI listens. |
 | `ALLOWED_CLIENTS` | empty (anyone) | Comma-separated client addresses allowed to use the UI. `run.sh` sets it to the ingress address `172.30.32.2`. |
+| `SYNC_PORT` | `8098` | Where phones fetch their measurements. `0` turns phone sync off. |
+| `SYNC_HOST` | same as `HOST` | Interface the phone sync port listens on. |
 
 1. Copy `.env.example` to `.env` and put a long-lived access token in it.
 2. Run `make run-real` and choose the devices on the app's Devices page.
@@ -138,6 +153,20 @@ make image
 
 `make run-image` runs it against the fake (start the fake with
 `--host 0.0.0.0` first; see the Makefile).
+
+### Phone sync without a phone
+
+`make run` also opens the phone sync port, on `localhost:8098`. To try it,
+add a person, assign them a few of the fake's readings, open their Phones
+page and press **Connect**. Then copy the address of the **Connect this
+phone** button and hand it to the script that does what the shortcut does:
+
+```bash
+cd health_inbox && python3 -m tests.fake_phone 'shortcuts://run-shortcut?…'
+```
+
+It prints the samples a phone would store and acknowledges them, so a second
+run prints none.
 
 ## Adding devices and new kinds of source
 
@@ -238,6 +267,11 @@ Checked against the current developer docs and upstream source (December 2026):
   (GitPython 3.2.1) were replayed against this repository: a clone at 0.1.0
   updates to 0.2.0. The same steps fail on a SHA-256 repository, which is
   what the first repository was.
+- **The pairing code.** The QR generator was checked against two
+  independent decoders (zxing-cpp and OpenCV): 160 codes covering all 40
+  versions at both levels read back exactly, and the code on the real
+  pairing page was decoded from a screenshot. A scripted phone then used
+  the decoded address to fetch and acknowledge its samples.
 - **The image** builds and the app runs in it with a simulated Supervisor:
   options file, `SUPERVISOR_TOKEN`, a host named `supervisor`, and the
   ingress source address.
@@ -255,6 +289,14 @@ Confirmed on the real system:
 
 Still to do on the real system:
 
+- **The shortcut on a real iPhone.** The shortcut was made on an iPhone
+  and its steps are tested against the app, but it has not been run there
+  against the real app. To confirm: the Storage actions keep the code
+  between runs, "Log Health Sample" stores the weight, blood pressure and
+  heart rate with the right values and dates, and the automation runs
+  unattended. `shortcut/README.md` names the one doubtful field.
+- **The sync port on a real Supervisor.** Port 8098 is declared in the
+  manifest; that Home Assistant publishes it has not been confirmed.
 - **Purging statistics.** The purge now also clears long-term statistics,
   with a command taken from Home Assistant's source and tested against the
   fake only. Confirm that the old values are gone after running it.

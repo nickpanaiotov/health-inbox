@@ -1,0 +1,25 @@
+<p><a href="people">← People</a></p>
+<h1>Phones of $person_name</h1>
+$off
+<p>A connected phone fetches $person_name's measurements over the home network and stores them in Apple Health, with a shortcut in Apple's Shortcuts app. Each phone has its own link, which can be removed here at any time.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Phone</th><th>Connected</th><th>Gets</th><th>Last fetched</th><th>Measurements stored</th><th></th></tr>
+</thead>
+<tbody>
+$rows
+</tbody>
+</table>
+</div>
+
+<h2>Connect a phone</h2>
+<form class="inline add" method="post" action="phones">
+  <input type="hidden" name="action" value="create">
+  <input type="hidden" name="person" value="$person">
+  <label>Name <input type="text" name="name" value="$default_name" maxlength="80" required autocomplete="off"></label>
+  <label><input type="checkbox" name="history" value="yes" checked> Also send what was measured before now</label>
+  <button type="submit">Connect</button>
+</form>
+<p class="hint">The next page shows a code for the phone to scan. The phone needs the "Health Inbox" shortcut first; the app's documentation says how to make it.</p>

@@ -1,5 +1,5 @@
 name: Health Inbox
-version: "0.4.1"
+version: "0.5.0"
 slug: health_inbox
 description: >-
   Takes health measurements out of Home Assistant, keeps them in its own
@@ -20,6 +20,15 @@ panel_title: Health
 
 # WebSocket and REST access to Home Assistant with SUPERVISOR_TOKEN.
 homeassistant_api: true
+
+# Phone sync: phones on the home network fetch their person's measurements
+# here, each with its own key. Nothing else is served on this port, and
+# nothing at all until a phone is connected in the app. Clear the port under
+# the app's Network settings to turn phone sync off.
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: Phone sync (home network only; do not forward it from the internet)
 
 # /data/health.db is part of Home Assistant backups. Stopping the app for the
 # backup guarantees the copy is a consistent database file.

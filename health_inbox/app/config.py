@@ -28,6 +28,9 @@ class Config:
     port: int
     allowed_clients: frozenset[str]
     log_level: str
+    # Where phones fetch their measurements. Port 0 turns phone sync off.
+    sync_host: str = "0.0.0.0"
+    sync_port: int = 0
 
     @property
     def ws_url(self) -> str:
@@ -85,4 +88,6 @@ def load(env: dict[str, str] | None = None) -> Config:
         port=int(env.get("PORT") or 8099),
         allowed_clients=allowed,
         log_level=str(env.get("LOG_LEVEL") or options.get("log_level") or "info").upper(),
+        sync_host=env.get("SYNC_HOST") or env.get("HOST") or "0.0.0.0",
+        sync_port=int(env.get("SYNC_PORT") if env.get("SYNC_PORT") not in (None, "") else 8098),
     )

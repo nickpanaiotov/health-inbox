@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 import threading
 import unittest
 import urllib.error
@@ -92,6 +93,7 @@ class WebTestCase(unittest.TestCase):
             port=0,
             allowed_clients=frozenset(),
             log_level="INFO",
+            sync_port=8098,
         )
         self.status = Status()
         self.status.update(
@@ -613,6 +615,239 @@ class SensorsPageTests(WebTestCase):
         self.assertIn('href="device?id=dev-plug">Sensors</a>', html)
         self.assertIn('href="device?id=dev-kitchen">Sensors</a>', html)
         self.assertIn('href="device?id=dev-cuff">Sensors</a>', html)
+
+
+class PhonesPageTests(WebTestCase):
+    """Connecting a phone: a link per phone, paired by a code, never by typing."""
+
+    def setUp(self):
+        super().setUp()
+        self.ana = db.create_person(self.conn, "Ana")
+        self.boris = db.create_person(self.conn, "Boris")
+
+    def connect(self, person=None, name="Ana's iPhone", history="yes", **headers):
+        """Create a link and return (pairing page html, its address)."""
+        response = self.post("phones", {"action": "create", "person": person or self.ana, "name": name, "history": history})
+        location = dict(response.headers)["Location"]
+        self.assertTrue(location.startswith("pair?link="), location)
+        return self.text(self.get(location, **headers)), location
+
+    def token_in(self, html):
+        from urllib.parse import unquote
+
+        link = re.search(r'href="(shortcuts://[^"]+)"', html).group(1).replace("&amp;", "&")
+        self.assertTrue(link.startswith("shortcuts://run-shortcut?name=Health%20Inbox&input=text&text=http%3A%2F%2F"), link)
+        return unquote(link.split("&text=", 1)[1]).rsplit("/s/", 1)[1]
+
+    def test_people_page_links_to_each_persons_phones(self):
+        db.create_link(self.conn, self.ana, "Ana's iPhone")
+        html = self.text(self.get("people"))
+        self.assertIn(f'<a href="phones?person={self.ana}">1</a>', html)
+        self.assertIn(f'<a href="phones?person={self.boris}">0</a>', html)
+        self.assertEqual(self.get("phones?person=999").status, 404)
+
+    def test_phones_page(self):
+        html = self.text(self.get(f"phones?person={self.ana}"))
+        for expected in ("Phones of Ana", "No phone is connected yet.", 'value="Ana&#x27;s iPhone"',
+                         'name="history" value="yes" checked', 'href="people"'):
+            self.assertIn(expected, html)
+        self.assertNotIn("turned off", html)
+        _, token = db.create_link(self.conn, self.ana, "Ana's iPhone")
+        db.create_link(self.conn, self.ana, "Tablet", include_history=False)
+        db.create_link(self.conn, self.boris, "Boris's phone")
+        html = self.text(self.get(f"phones?person={self.ana}"))
+        self.assertEqual(html.count('value="delete" class="danger">Disconnect</button>'), 2)
+        self.assertIn("Everything", html)
+        self.assertIn("From 20", html)  # the link without history says from when
+        self.assertNotIn("Boris&#x27;s phone", html)
+        self.assertNotIn(token, html)  # a key is never shown again
+
+    def test_connecting_shows_a_code_that_carries_address_and_key(self):
+        html, _ = self.connect(**{"x-forwarded-host": "192.168.1.20:8123"})
+        token = self.token_in(html)
+        # The key in the code is the one that works, and it belongs to Ana.
+        self.assertEqual(db.find_link(self.conn, token)["person_name"], "Ana")
+        self.assertIn("<svg", html)
+        self.assertIn("<code>http://192.168.1.20:8098</code>, the address this page was opened through.", html)
+        self.assertIn("http%3A%2F%2F192.168.1.20%3A8098%2Fs%2F" + token, html)
+        self.assertIn('target="_top"', html)
+        self.assertIn("This code is valid for another 15 minutes.", html)
+        # The code holds the plain address, for the shortcut's own scanner
+        # to read. The button hands the shortcut the same address.
+        from app import qr
+
+        self.assertIn(qr.svg(f"http://192.168.1.20:8098/s/{token}", title="Pairing code"), html)
+        self.assertIn("Open the Camera on the phone, point it at the code", html)
+        self.assertIn('href="https://www.icloud.com/shortcuts/', html)  # where the phone gets the shortcut
+
+    def test_the_page_says_how_long_the_code_stays_valid(self):
+        _, location = self.connect()
+        key = re.search(r"key=([^&]+)", location).group(1)
+        for seconds_left, expected in ((14 * 60 + 1, "15 minutes"), (14 * 60, "14 minutes"), (61, "2 minutes"),
+                                       (60, "1 minute."), (5, "1 minute.")):
+            link_id, token, _ = self.app._pairings[key]
+            self.app._pairings[key] = (link_id, token, time.monotonic() + seconds_left)
+            self.assertIn(f"valid for another {expected}", self.text(self.get(location)))
+
+    def test_the_code_uses_the_address_the_browser_reached_home_assistant_on(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        # Home Assistant passes the browser's address on; the app's own is of no use.
+        html, location = self.connect(**{"x-forwarded-host": "homeassistant.local:8123", "host": "172.30.33.4:8099"})
+        self.assertIn("<code>http://homeassistant.local:8098</code>, the address this page was opened through.", html)
+        self.assertIn('data-seen-host="homeassistant.local" data-settled="no"', html)
+        self.assertIn("<code>http://10.0.0.5:8098</code>", self.text(self.get(location, host="10.0.0.5:8099")))
+        # What the page's script reports from the window wins over the headers.
+        reported = self.text(self.get(location + "&browser=192.168.1.20", host="proxy:8099"))
+        self.assertIn("<code>http://192.168.1.20:8098</code>, the address this page was opened through.", reported)
+        self.assertIn('data-seen-host="proxy" data-settled="yes"', reported)
+        self.assertIn("http%3A%2F%2F192.168.1.20%3A8098%2Fs%2F", reported)
+
+    def test_an_address_from_the_internet_is_not_put_in_the_code(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        _, location = self.connect()
+        for headers, query in (
+            ({"x-forwarded-host": "abcdef.ui.nabu.casa"}, ""),
+            ({"x-forwarded-host": "home.example.com"}, ""),
+            ({"host": "8.8.4.4:8123"}, ""),
+            ({"host": "172.30.33.4:8099"}, "&browser=home.example.com"),
+            # The Supervisor's internal address is never offered to a phone.
+            ({"host": "172.30.33.4:8099"}, ""),
+            ({"host": "172.30.32.2"}, "&browser=172.30.32.2"),
+            ({}, "&browser=a%20b%2F.."),
+        ):
+            with self.subTest(headers=headers, query=query):
+                html = self.text(self.get(location + query, **headers))
+                self.assertIn("<code>http://ha.lan:8098</code>, the internal address set in Home Assistant", html)
+        self.status.update(internal_url=None)
+        html = self.text(self.get(location, **{"x-forwarded-host": "abcdef.ui.nabu.casa"}))
+        self.assertIn("<code>http://homeassistant.local:8098</code>, the usual name of Home Assistant", html)
+
+    def save_address(self, location, address):
+        """Submit the "Change the address" form of a pairing page."""
+        link_id = re.search(r"link=(\d+)", location).group(1)
+        key = re.search(r"key=([^&]+)", location).group(1)
+        response = self.post("pair", {"link": link_id, "key": key, "address": address})
+        self.assertEqual(response.status, 303)
+        target = dict(response.headers)["Location"]
+        self.assertTrue(target.startswith(f"pair?link={link_id}&key={key}"), target)
+        return self.text(self.get(target))
+
+    def test_an_https_address_can_be_saved_for_phones(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        html, location = self.connect(**{"x-forwarded-host": "192.168.1.20"})
+        token = self.token_in(html)
+        self.assertIn('name="address" value=""', html)
+        # A reverse proxy with a certificate stands in front of the sync port.
+        changed = self.save_address(location, " https://Health.Example.com/ ")
+        self.assertIn("<code>https://health.example.com</code>, the address saved for phones.", changed)
+        self.assertIn("https%3A%2F%2Fhealth.example.com%2Fs%2F" + token, changed)
+        self.assertIn('name="address" value="https://health.example.com"', changed)
+        self.assertIn('data-settled="yes"', changed)
+        self.assertIn("Saved.", changed)
+        from app import qr
+
+        self.assertIn(qr.svg(f"https://health.example.com/s/{token}", title="Pairing code"), changed)
+        # It is remembered: the next phone gets it without asking, wherever
+        # the page is opened from.
+        later, _ = self.connect(name="Second phone", **{"x-forwarded-host": "10.0.0.5"})
+        self.assertIn("<code>https://health.example.com</code>", later)
+        self.assertEqual(db.get_setting(self.conn, "sync_address"), "https://health.example.com")
+        # A bare host means plain HTTP on the sync port.
+        self.assertIn("<code>http://192.168.7.7:8098</code>", self.save_address(location, "192.168.7.7"))
+        self.assertIn("<code>https://ha.example.com:8443</code>", self.save_address(location, "https://ha.example.com:8443"))
+
+    def test_nonsense_is_not_saved_and_an_empty_address_means_automatic(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        _, location = self.connect()
+        self.save_address(location, "https://health.example.com")
+        for nonsense in ("a b/..", "ftp://health.example.com", "https://health.example.com/path", "https://u:p@x", "x:99999"):
+            page = self.save_address(location, nonsense)
+            self.assertIn("That is not an address.", page)
+            self.assertIn("<code>https://health.example.com</code>", page)
+        cleared = self.save_address(location, "")
+        self.assertIn("<code>http://ha.lan:8098</code>, the internal address set in Home Assistant", cleared)
+        self.assertIn("chosen automatically again", cleared)
+        self.assertIsNone(db.get_setting(self.conn, "sync_address"))
+        # The old way of passing a host in the page's address does nothing.
+        self.assertIn("<code>http://ha.lan:8098</code>", self.text(self.get(location + "&host=evil.example.com&port=1")))
+
+    def test_what_counts_as_the_home_network(self):
+        for host in ("homeassistant.local", "HomeAssistant.Local.", "homeassistant", "ha.lan", "ha.home.arpa",
+                     "192.168.1.20", "10.0.0.5", "172.16.4.4", "127.0.0.1", "100.64.0.7", "169.254.3.3"):
+            self.assertTrue(WebApp._on_home_network(host), host)
+        for host in ("abcdef.ui.nabu.casa", "home.example.com", "local.example.com", "8.8.8.8",
+                     "172.30.32.2", "172.30.33.4"):
+            self.assertFalse(WebApp._on_home_network(host), host)
+
+    def test_the_code_is_shown_only_to_who_made_it_and_only_for_a_while(self):
+        html, location = self.connect()
+        token = self.token_in(html)
+        link_id = re.search(r"link=(\d+)", location).group(1)
+        for target in (f"pair?link={link_id}", f"pair?link={link_id}&key=guess"):
+            page = self.text(self.get(target))
+            self.assertIn("no longer shown", page)
+            self.assertNotIn(token, page)
+            self.assertNotIn("<svg", page)
+        self.assertEqual(self.get("pair?link=999&key=x").status, 404)
+        # A key made for one phone does not open another phone's code.
+        _, other_location = self.connect(name="Second phone")
+        other_id = re.search(r"link=(\d+)", other_location).group(1)
+        key = re.search(r"key=([^&]+)", location).group(1)
+        self.assertIn("no longer shown", self.text(self.get(f"pair?link={other_id}&key={key}")))
+        with mock.patch.object(web_module.time, "monotonic", return_value=web_module.time.monotonic() + web_module.PAIRING_SECONDS + 1):
+            self.assertIn("no longer shown", self.text(self.get(location)))
+
+    def test_link_without_history_and_bad_names(self):
+        self.connect(name="Tablet", history="")
+        self.assertIsNotNone(db.list_links(self.conn, self.ana)[0]["since"])
+        page = self.follow(self.post("phones", {"action": "create", "person": self.ana, "name": "  "}))
+        self.assertIn("Give the phone a name.", self.text(page))
+        page = self.follow(self.post("phones", {"action": "create", "person": 999, "name": "Phone"}))
+        self.assertEqual(page.status, 404)  # back to a person who does not exist
+        self.assertIn("Unknown action.", self.text(self.follow(self.post("phones", {"action": "x", "person": self.ana}))))
+
+    def test_disconnecting_revokes_the_key(self):
+        html, _ = self.connect()
+        token = self.token_in(html)
+        link_id = db.find_link(self.conn, token)["id"]
+        page = self.follow(self.post("phones", {"action": "delete", "person": self.ana, "id": link_id}))
+        self.assertIn("Disconnected Ana&#x27;s iPhone. It can no longer fetch measurements.", self.text(page))
+        self.assertIsNone(db.find_link(self.conn, token))
+        page = self.follow(self.post("phones", {"action": "delete", "person": self.ana, "id": link_id}))
+        self.assertIn("That phone is no longer connected.", self.text(page))
+
+    def test_sync_turned_off_is_said(self):
+        import dataclasses
+
+        app = WebApp(dataclasses.replace(self.config, sync_port=0), self.status)
+        html = app.handle(Request("GET", "phones", {"person": [str(self.ana)]}, {}, {})).body.decode()
+        self.assertIn("Phone sync is turned off", html)
+
+    def test_sent_measurements_are_marked_and_changes_to_them_warned_about(self):
+        first = self.add_bp("2026-02-01T06:00:00+00:00")
+        second = self.add_bp("2026-02-02T06:00:00+00:00")
+        third = self.add_weight("2026-02-03T06:00:00+00:00")
+        db.assign(self.conn, [first, second, third], self.ana)
+        link_id, token = db.create_link(self.conn, self.ana, "Ana's iPhone")
+        link = db.get_link(self.conn, link_id)
+        self.assertIn("<td>—</td>", self.text(self.get(f"measurement?id={first}")).split("Sent to")[1][:40])
+        db.mark_delivered(self.conn, link, first, "blood_pressure")
+        db.mark_delivered(self.conn, link, first, "heart_rate")
+        db.mark_delivered(self.conn, link, third, "weight")
+        detail = self.text(self.get(f"measurement?id={first}"))
+        self.assertRegex(detail, r"Sent to</th><td>Ana&#x27;s iPhone \(20\d\d-")
+
+        # Moving a sent measurement to someone else, or to nobody, is warned about.
+        page = self.follow(self.post("assign", {"ids": [first, second], "person_id": self.boris, "back": "person=all"}))
+        self.assertIn("Assigned 2 measurements to Boris. 1 of them was already sent to Ana&#x27;s iPhone.", self.text(page))
+        self.assertIn("remove it there by hand, in the Health app.", self.text(page))
+        # Assigning an unsent or an unassigned one is not.
+        page = self.follow(self.post("assign", {"ids": [second], "person_id": self.ana, "back": "person=all"}))
+        self.assertNotIn("already sent", self.text(page))
+        page = self.follow(self.post("delete", {"id": third, "back": "person=all"}))
+        self.assertIn("Measurement deleted. It was already sent to Ana&#x27;s iPhone.", self.text(page))
+        page = self.follow(self.post("delete", {"id": second, "back": "person=all"}))
+        self.assertNotIn("already sent", self.text(page))
 
 
 class PurgeAgainstFakeHaTests(unittest.IsolatedAsyncioTestCase):

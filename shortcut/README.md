@@ -1,0 +1,58 @@
+# The Health Inbox shortcut
+
+The shortcut that copies a person's measurements into Apple Health on their
+iPhone. Phones get it from Apple's page for it while they are being
+connected:
+
+https://www.icloud.com/shortcuts/711b74182f994f498b1de7a5c6f26e56
+
+The app offers that link on the pairing page and on the page a phone sees
+after scanning the code. It is `SHORTCUT_LINK` in `health_inbox/app/sync.py`.
+
+## What is in this folder
+
+`Health Inbox.unsigned.shortcut` is a readable copy of what the link
+serves: the list of the shortcut's 29 actions as a property list. It is
+here so that the shortcut can be reviewed, and so that the tests can run it.
+`health_inbox/tests/shortcut_runner.py` follows the actions step by step
+against the app, with real requests, and stands in only for the iPhone
+itself: the camera, the shortcut's Storage, and Apple Health.
+
+The shortcut holds no address and no key. It is the same for every phone.
+
+## Where it came from
+
+It was made on iOS 27 by describing it to Siri in the Shortcuts app. The
+description is in `health_inbox/DOCS.md`, under "Making the shortcut
+yourself".
+
+## Still to check on a phone
+
+The tests cover the steps, not what Apple Health does with them. In the
+blood pressure action the file names the type "Systolic Blood Pressure" and
+gives the first value the unit `Pa` and the second `mmHg`. Whether the
+Health app shows the right systolic value has to be seen on a phone. If
+not, set the unit to mmHg in the editor and share the shortcut again.
+
+## Replacing it
+
+1. Change the shortcut on an iPhone and share it (Share, then Copy iCloud
+   Link). Share it from a phone that has not run it, or check that the copy
+   holds no stored code.
+2. The link ends in an id. `https://www.icloud.com/shortcuts/api/records/<id>`
+   answers with a record whose `fields.shortcut.value.downloadURL` is the
+   unsigned shortcut. Save it here as a property list in XML form.
+3. Put the new link in `SHORTCUT_LINK` and run the tests.
+
+## Without the link
+
+A copy of the file can be signed on a Mac that is signed in to iCloud, and
+added from there:
+
+```bash
+shortcuts sign --mode anyone --input "shortcut/Health Inbox.unsigned.shortcut" --output "Health Inbox.shortcut"
+```
+
+```bash
+open "Health Inbox.shortcut"
+```

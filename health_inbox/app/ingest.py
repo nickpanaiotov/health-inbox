@@ -42,6 +42,8 @@ class Status:
             "last_error": None,
             "ha_version": None,
             "time_zone": None,
+            # Home Assistant's address on the home network, if it is set there.
+            "internal_url": None,
             "device_notes": {},
             # Every device in the HA registry with what the app makes of it,
             # as of `candidates_at`. None until the first connection.
@@ -223,6 +225,7 @@ class Ingestor:
             self._status.update(
                 ha_version=session.ha_version,
                 time_zone=(core_config or {}).get("time_zone"),
+                internal_url=(core_config or {}).get("internal_url"),
             )
             # Subscribe before reading states so nothing falls in between;
             # dedupe absorbs anything seen twice.
