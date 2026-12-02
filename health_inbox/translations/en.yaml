@@ -5,3 +5,8 @@ configuration:
       How much the app writes to its log. Measurement values are never logged.
       This is the only setting here. To choose the devices to collect from,
       open Health in the sidebar and go to Devices.
+network:
+  8098/tcp: >-
+    Phone sync. Phones on the home network fetch their person's measurements
+    here, each with its own key. Leave it empty to turn phone sync off. Do not
+    forward this port from the internet.

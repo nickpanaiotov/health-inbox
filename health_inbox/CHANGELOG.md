@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+- Phone sync. A person's weight, blood pressure and pulse can be copied
+  into Apple Health on their iPhone, with a shortcut in Apple's Shortcuts
+  app and no app to install. The documentation has the steps.
+- A phone is connected by scanning a code on its person's new **Phones**
+  page. Nothing is typed or pasted. Each phone has its own key, which can be
+  revoked there.
+- The app now listens on a second port, 8098, for phones on the home
+  network. It serves nothing but the sync calls, and nothing at all until a
+  phone is connected. Clear the port in the app's Network settings to turn
+  it off.
+- A measurement's page shows which phones it was sent to, and reassigning
+  or deleting a sent measurement says that the phone has to be corrected by
+  hand.
+
 ## 0.4.1
 
 - "Purge HA history" now also clears Home Assistant's long-term statistics

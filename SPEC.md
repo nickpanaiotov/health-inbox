@@ -2,7 +2,7 @@
 
 This file is the working context for building **Health Inbox**, a Home Assistant app (formerly "add-on") that takes health measurements out of Home Assistant, stores them in its own SQLite database, and lets a person assign each measurement to a household member through a web UI.
 
-Read the whole file before writing code. It describes the app as built (version 0.4.1). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
+Read the whole file before writing code. It describes the app as built (version 0.5.0). The assumptions the first draft marked **Verify** have since been checked against the current Home Assistant developer docs and the source of the integrations (December 2026), and the text states what was found. A **Verify** mark that remains means the point has not yet been confirmed on the running system. [Build order and status](#build-order-and-status) lists what is still open.
 
 ## Ground rules
 
@@ -10,7 +10,7 @@ Read the whole file before writing code. It describes the app as built (version 
 - **One copy of the data.** The app is the system of record. Home Assistant is only the ingestion path; the app's job includes making sure HA does not keep a history of these values (see [Removing the data from Home Assistant](#removing-the-data-from-home-assistant)).
 - **Store what the device measured, nothing derived.** Derived figures (mean arterial pressure, pulse pressure, BP category, BMI, body fat estimates) are computed at display time, never stored.
 - **Scope.** The app exists to bring the household's Bluetooth devices, the cuff and the scale, together in one place. A device that is served well enough by its own app is left to that app. Temperature was supported in versions 0.1 to 0.3 and removed for this reason (see the hardware table).
-- **Out of scope for now:** encryption at rest, phone apps, Apple Health / Health Connect / Samsung Health sync, charts, authentication beyond what HA ingress provides, multi-household. Do not build hooks for these speculatively; keep the data model clean enough that they can be added later.
+- **Out of scope for now:** encryption at rest, native phone apps, Android Health Connect / Samsung Health sync, charts, authentication beyond what HA ingress provides, multi-household. Do not build hooks for these speculatively; keep the data model clean enough that they can be added later. Apple Health is in scope since 0.5.0, through a shortcut on the phone (see [Phone sync](#phone-sync)).
 
 ## Background: the hardware already in place
 
@@ -34,6 +34,7 @@ A Home Assistant app in its own Git repository, installable as a custom app repo
 - Database at `/data/health.db`. `/data` is persistent and is included in HA backups (that copy is intended). The manifest sets `backup: cold`, so the Supervisor stops the app while a backup is taken and the copied file is consistent.
 - UI served through **ingress** on port 8099, with a sidebar panel (icon `mdi:heart-pulse`, title "Health"). Ingress means HA handles login. Ingress requests come from `172.30.32.2`; `run.sh` sets `ALLOWED_CLIENTS` to that address and the app refuses every other client. The panel is shown to administrators only, the manifest default (`panel_admin`).
 - `homeassistant_api: true` so the app can use the HA WebSocket and REST APIs with the Supervisor-provided `SUPERVISOR_TOKEN`.
+- A second port, `8098/tcp`, is published to the home network for [phone sync](#phone-sync). It is a separate listener that serves nothing but the token-protected sync calls, and it does not apply the ingress allow-list. The user can clear the port under the app's Network settings to turn phone sync off.
 - Target architectures: `aarch64` and `amd64`.
 - The user's options arrive in `/data/options.json`. The only option is `log_level`. Which devices to collect from, and any sensor set by hand, are chosen inside the app, because the options form cannot offer lists of Home Assistant's devices or entities. The schema is in `config.yaml`; the name and description shown in the options form are in `translations/en.yaml`.
 
@@ -70,6 +71,8 @@ health_inbox/
     config.py          # environment variables and options
     db.py              # schema, migrations, queries
     ws.py              # WebSocket client, and the server the fake HA uses
+    qr.py              # QR code generator, for the pairing code
+    sync.py            # phone sync API and its listener
     ha.py              # HA WebSocket session and the REST call
     ingest.py          # subscription, device list and detection, catch-up, reconnect
     sources.py         # per-kind detection, mapping and grouping rules (blood_pressure, body_composition)
@@ -80,6 +83,7 @@ health_inbox/
     static/            # style.css, app.js
   tests/
     fake_ha.py         # fake Home Assistant: test fixture and dev target
+    fake_phone.py      # does what the phone's shortcut does: test fixture and dev tool
     fixtures/          # registry, states, scenarios, state-change sequences
     test_*.py
 ```
@@ -93,6 +97,7 @@ Python 3 in the HA Python base image, using the standard library only. Tested wi
 - **Templates:** `string.Template` files in `app/templates/`, filled by `app/render.py`, which HTML-escapes every value that is not already markup.
 - **Frontend:** plain HTML forms with full page reloads. One small script, `static/app.js`, adds "select all" and assign-on-change; every action works without it.
 - **HA REST call:** `urllib.request`, with proxy settings from the environment ignored so the token is never sent to a proxy.
+- **QR codes:** `app/qr.py`. The standard library has no QR encoder, so this module implements byte mode, levels L and M, all 40 versions, the standard masks and SVG output. It was checked against two independent decoders.
 - **Database:** `sqlite3`. No ORM. No frontend build toolchain.
 
 The first draft proposed aiohttp, Jinja2 and htmx. None was approved or used. Adopting any of them later needs approval under the ground rules.
@@ -154,6 +159,26 @@ CREATE TABLE entity_override (
 CREATE INDEX measurement_measured_at ON measurement(measured_at);
 CREATE INDEX measurement_person ON measurement(person_id, measured_at);
 CREATE INDEX entity_override_device ON entity_override(ha_device_id);
+
+CREATE TABLE sync_link (                 -- a phone that fetches one person's measurements
+  id            INTEGER PRIMARY KEY,
+  person_id     INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,          -- "Ana's iPhone"
+  token_hash    TEXT NOT NULL UNIQUE,   -- SHA-256 of the phone's key; the key itself is not kept
+  created_at    TEXT NOT NULL,
+  since         TEXT,                   -- only measurements from this time on; NULL = all
+  last_seen_at  TEXT
+);
+
+CREATE TABLE sync_delivery (             -- what a phone has acknowledged storing
+  link_id         INTEGER NOT NULL REFERENCES sync_link(id) ON DELETE CASCADE,
+  measurement_id  INTEGER NOT NULL REFERENCES measurement(id) ON DELETE CASCADE,
+  sample          TEXT NOT NULL,        -- 'weight' | 'blood_pressure' | 'heart_rate'
+  delivered_at    TEXT NOT NULL,
+  PRIMARY KEY (link_id, measurement_id, sample)
+);
+
+CREATE INDEX sync_delivery_measurement ON sync_delivery(measurement_id);
 ```
 
 `ingest_cursor` is the one table added to the first draft. HA keeps each sensor's current state, so the newest reading of every device is offered again on each catch-up. The cursor remembers that reading apart from `measurement`, for two reasons: a measurement the user deleted must not come back at the next restart, and a scale value that HA restored under a new `last_changed` must not be stored a second time (see [Ingestion](#ingestion)). It holds one row per device.
@@ -162,7 +187,7 @@ A kind names what is measured, not a brand, and `device.kind` uses the same word
 
 `device.config` is written each time the app maps a device. Its keys: `metrics` (metric → entity_id), `ignored` (entity_id → reason), `related` (entities that are not ingested but hold health values in HA: derived sensors and the non-stabilized weight), `unmapped`, and `problems`.
 
-Adding a new kind (glucose, …) means a new entry in `KINDS` and `KIND_METRICS`, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. The README lists the steps under "Adding devices and new kinds of source". Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 3: version 1 is the first draft's schema plus `ingest_cursor`, version 2 adds `device.watched` and the generic kinds, and version 3 adds `entity_override`. A shipped migration is never edited; new ones are appended.
+Adding a new kind (glucose, …) means a new entry in `KINDS` and `KIND_METRICS`, mapping and grouping rules in `sources.py`, and a summary renderer in `present.py`, with no database schema change. The README lists the steps under "Adding devices and new kinds of source". Migrations are the `MIGRATIONS` list in `db.py`, applied in order and tracked with `PRAGMA user_version`. The schema is at version 4: version 1 is the first draft's schema plus `ingest_cursor`, version 2 adds `device.watched` and the generic kinds, version 3 adds `entity_override`, and version 4 adds `sync_link` and `sync_delivery`. A shipped migration is never edited; new ones are appended.
 
 Metrics stored per kind:
 
@@ -234,7 +259,7 @@ The latency-probe automation used during setup should be removed from HA; it is 
 
 ## UI
 
-Server-rendered pages under ingress. Every page sits at the top level of the app (`./`, `measurement`, `people`, `devices`, `device`, `settings`, `purge`, `export.csv`, `health.db`, `static/…`), and all links, form actions and redirects are relative, so they work behind the ingress path prefix. Changes are made with POST and answered with a redirect back to the page, carrying a one-line result message.
+Server-rendered pages under ingress. Every page sits at the top level of the app (`./`, `measurement`, `people`, `phones`, `pair`, `devices`, `device`, `settings`, `purge`, `export.csv`, `health.db`, `static/…`), and all links, form actions and redirects are relative, so they work behind the ingress path prefix. Changes are made with POST and answered with a redirect back to the page, carrying a one-line result message.
 
 **Measurements (main page).** One table, one row per measurement, newest first.
 
@@ -242,11 +267,11 @@ Server-rendered pages under ingress. Every page sits at the top level of the app
 - Summary is rendered per kind, e.g. `128/82 mmHg · pulse 64 · TruRead · irregular pulse`, `72.4 kg · impedance 498 Ω`. Flags appear only when set; a set cuff-fit flag reads "cuff too loose".
 - Filters: person (including **Unassigned**, the default view, and **Everyone**), kind, date range in local days. Filters live in the query string (`person`, `kind`, `from`, `to`, `page`) so a filtered view can be bookmarked.
 - Bulk assign: select rows, pick a person, apply. Also per-row assign, reassign, and unassign through the menu in the row.
-- Row detail (separate page, reached from the measurement's time): every stored value with its unit, the derived figures computed on the fly (labelled as derived), assignment and ingestion time, and a delete action with a confirmation step. Derived figures for blood pressure: pulse pressure, estimated mean arterial pressure, and the category of the ESH 2023 office classification. The other kinds have none: BMI and body-fat estimates would need a height the app does not hold.
+- Row detail (separate page, reached from the measurement's time): every stored value with its unit, the derived figures computed on the fly (labelled as derived), assignment and ingestion time, the phones it was sent to, and a delete action with a confirmation step. Derived figures for blood pressure: pulse pressure, estimated mean arterial pressure, and the category of the ESH 2023 office classification. The other kinds have none: BMI and body-fat estimates would need a height the app does not hold.
 - Pagination: 200 rows per page, with newer and older links.
 - A link under the table downloads the current filtered view as CSV.
 
-**People.** List, create, rename, archive, restore. Archived people disappear from the assign menus but keep their measurements and stay available as a filter. Hard delete is allowed only for a person with no measurements.
+**People.** List, create, rename, archive, restore. Archived people disappear from the assign menus but keep their measurements and stay available as a filter. Hard delete is allowed only for a person with no measurements. Each person has a Phones page, reached from a count in the list: the phones connected for them, with when each last fetched and how many measurements it stored, a "Disconnect" button, and a form to connect another. Connecting leads to the pairing page (see [Phone sync](#phone-sync)).
 
 **Devices.** Where the user chooses what to collect from.
 
@@ -262,14 +287,51 @@ Server-rendered pages under ingress. Every page sits at the top level of the app
 
 **Safeguards.** Pages and exports are sent with `Cache-Control: no-store`. POST requests that a browser marks as cross-site are refused. Authentication stays with HA ingress.
 
+## Phone sync
+
+Goal: a person's measurements also end up in the health app on their phone. Version 0.5.0 does this for Apple Health.
+
+**Why a shortcut.** Apple Health can only be written from the phone itself; there is no server API. The owner asked for something lighter than a full app. App Clips cannot read or write Health data and are part of a published app anyway; widgets and settings pages belong to an installed app; a web page has no access. Apple's Shortcuts app is preinstalled and has a "Log Health Sample" action, so a shortcut on the phone does the writing and the app only has to offer the data. A native app remains the only way to get what a shortcut cannot do (see [Later](#later-not-part-of-this-build)).
+
+**The door.** The web UI sits behind HA's login, which a shortcut cannot pass. So the app has a second listener, on port 8098, reachable on the home network:
+
+```
+GET /s/<key>                              what this phone has not stored yet
+GET /s/<key>/ack/<measurement>/<sample>   "stored" (POST is accepted too)
+```
+
+The listing is JSON with the person's name, the phone's name, and three lists, one per kind of Health sample: `weight` (value in kg), `blood_pressure` (systolic, diastolic) and `heart_rate` (the pulse of a blood pressure reading). Every entry has a `date` in the HA time zone with its offset, and an `ack` address to call once the sample is stored. The lists are separate, and each entry carries its own ready-made `ack` address, so the shortcut is three identical loops with nothing to compute.
+
+- A phone is offered the measurements assigned to its person, oldest first, from the link's `since` on, minus the samples it has acknowledged. At most 200 samples per answer; `more` says when the rest follows on the next run.
+- Delivery is at least once per sample. A run that is cut off resumes without repeating what was acknowledged. A sample is repeated only if the phone stored it and the acknowledgement did not arrive.
+- A phone can acknowledge only its own person's measurements.
+- Weights reported in g, lb or st are converted to kg. A blood pressure not in mmHg is not sent. Impedance and the cuff's flags have no counterpart in Apple Health and are not sent.
+
+**Pairing, with nothing typed.** The owner's concern was having to paste a key into the automation. Instead:
+
+1. On a person's Phones page, "Connect" creates a link and a key (32 random bytes). Only the key's SHA-256 is stored, since the database is in backups and can be downloaded.
+2. The pairing page shows a QR code and a "Connect this phone" button. Both carry the same link: `shortcuts://run-shortcut?name=Health%20Inbox&input=text&text=<address>`, where the address is `http://<host>:<port>/s/<key>`.
+3. Opening that link on the phone, by scanning the code with the Camera or by tapping the button, runs the shortcut with the address as its input. The shortcut saves it to a file and uses it from then on.
+
+The shortcut itself holds no address and no key, so one copy can be shared with the whole household. The key can be shown only on that page, for 15 minutes after connecting, from memory; afterwards the phone has to be disconnected and connected again. The host in the address defaults to HA's `internal_url`, then to the host the page was opened through (`X-Forwarded-Host`, which ingress passes on), and can be changed on the page, because only the user knows what the phone can reach.
+
+**Security posture.** The key in the path is the only credential. It names one phone of one person, allows the two calls above and nothing else, and is revoked by "Disconnect". Unknown keys and unknown paths get the same 404. The sync listener serves no page of the UI, and the UI port serves no sync call. The key is never logged. The connection is plain HTTP on the home network, so someone able to listen there could read values in transit; the port must not be forwarded from the internet. Encryption would need certificates and is out of scope with the rest of encryption.
+
+**What a shortcut cannot do.** It can add samples but not change or delete them, and it cannot attach an identifier to them. So reassigning or deleting a measurement that a phone already stored cannot be propagated. The app says so when that happens and names the phone, and the measurement's page shows where it was sent.
+
+**The shortcut.** Its step-by-step recipe is in `health_inbox/DOCS.md`: save the input if there is one, read the saved address, fetch, then for each of the three lists log a Health sample per entry and call its `ack`. **Verify** on a real iPhone; it could not be built or run where the app was developed. To confirm: the Camera opens the pairing code, "Log Health Sample" accepts the three types and the date as given, and a personal automation runs it unattended.
+
+**Android.** Not covered. Health Connect accepts data only from an installed app, and Google's Instant Apps, the counterpart of App Clips, were discontinued at the end of 2025.
+
 ## Development
 
 Development happens on the owner's machine (Apple Silicon Mac). The code must not assume it runs under the Supervisor.
 
 - **Configurable HA connection.** Two settings, read from environment variables: `HA_URL` and `HA_TOKEN`. Under the Supervisor they default to `http://supervisor/core` and `SUPERVISOR_TOKEN`, and the WebSocket URL is derived from the base URL as `<HA_URL>/api/websocket`. Locally they point at the real HA (`http://homeassistant.local:8123`) with a long-lived access token, or at the fake HA server. No other code path may differ between the two modes.
-- **Other settings**, also environment variables: `DB_PATH` (default `/data/health.db`), `OPTIONS_PATH` (default `/data/options.json`), `HOST` and `PORT` (default `0.0.0.0` and `8099`), `ALLOWED_CLIENTS` (comma-separated client addresses; empty means anyone; `run.sh` defaults it to the ingress address), and `LOG_LEVEL` (overrides the option).
+- **Other settings**, also environment variables: `DB_PATH` (default `/data/health.db`), `OPTIONS_PATH` (default `/data/options.json`), `HOST` and `PORT` (default `0.0.0.0` and `8099`), `ALLOWED_CLIENTS` (comma-separated client addresses; empty means anyone; `run.sh` defaults it to the ingress address), `LOG_LEVEL` (overrides the option), and for phone sync `SYNC_PORT` (default `8098`; `0` turns it off) and `SYNC_HOST` (default: the same as `HOST`).
 - **Local run.** `make run` starts the app as a plain Python process, serving the UI at `http://localhost:8099`. Relative links (see [UI](#ui)) make the same pages work behind ingress. Local databases and options live in the repo's ignored `.local/` folder. `make image` builds the container and `make run-image` runs it against the fake.
 - **Fake HA by default.** `make fake-ha` starts the fake HA server from [Testing](#testing) on port 8123. It replays the scenarios in `tests/fixtures/scenarios` for the cuff and the scale in a loop, with fresh timestamps and invented values, and `make run` connects to it with its own database, `.local/fake.db`. The fake's cuff and scale are then watched from the Devices page; its thermometer and plug are listed as unsupported. This is the default for daily work and for the coding agent. Connect to the real HA only to check behaviour against live devices.
+- **Fake phone.** `tests/fake_phone.py` does what the shortcut does: it fetches, keeps the samples in place of Apple Health, and acknowledges each. Given the pairing link, it runs against the app from the command line, so phone sync can be tried without a phone.
 - **Real HA.** `make run-real` reads `HA_URL` and `HA_TOKEN` from `.env` and writes to `.local/health.db`. Devices are chosen on the Devices page.
 - **Secrets.** The long-lived token is full access to the owner's Home Assistant. Keep it in `.env`, which is listed in `.gitignore`. Never commit it, log it, print it in errors, or include it in fixtures. A coding agent must not ask for the token or read `.env`. It works against the fake server, and the owner runs anything that needs the real HA.
 - **Real data.** A dev database filled from the real HA holds real health readings. It lives in `.local/`, never in fixtures or test data. Fixtures use invented values. The "Purge HA history" action acts on the real recorder, so it shows which HA instance it is about to act on, from the configured URL, before running.
@@ -281,9 +343,11 @@ Development happens on the owner's machine (Apple Silicon Mac). The code must no
 
 - **Grouping rules** (`test_sources.py`), fed with the state-change sequences in `tests/fixtures/sequences`: a single cuff reading in either event order, duplicate `measured_at`, unavailable/unknown transitions, missing values, impedance inside the window, after the window and never arriving, two people back to back, and catch-up after a restart and in the middle of a weighing. Each file carries its expected readings. The same module tests the entity mapping and the kind detection against the fake registry.
 - **Database** (`test_db.py`): migrations from empty and from version 1, the dedupe constraint, the ingest cursor, watching and unwatching, sensors set by hand, people rules, assignment and filters.
+- **QR codes** (`test_qr.py`): fingerprints of codes that were decoded by two independent decoders, capacities from the standard, the fixed patterns, and the standard's worked Reed-Solomon example.
+- **Phone sync** (`test_sync.py`): what a phone is offered and may acknowledge, isolation between people, links with and without history, unit handling, catching up in portions, revocation, the key never being stored or logged, and the same calls over HTTP made by the fake phone, including an interrupted run.
 - **WebSocket** (`test_ws.py`): the client against the module's own server, including large messages, fragments, pings and lost connections.
 - **End-to-end ingestion** (`test_ingest.py`) against the fake HA: catch-up, a live cuff reading, reconnect without duplicates, a deleted measurement staying deleted, the scale with and without impedance, a restored scale value after an HA restart, a thermometer staying uncollected, a rejected token, sensors set by hand, a registry change, the published device list with each device's sensors, and a device watched and unwatched while running.
-- **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, the Sensors page and its saving rules, relative links only, HTML escaping, the CSV and database exports, and the purge against the fake HA, covering both the history and the statistics.
+- **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, the Sensors page and its saving rules, the Phones and pairing pages, relative links only, HTML escaping, the CSV and database exports, and the purge against the fake HA, covering both the history and the statistics.
 
 The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/ws.py`. It serves authentication, `subscribe_events`, `get_states`, `get_config`, the registry lists, `ping`, reading and clearing recorder statistics, and `POST /api/services/…`, and writes states the way HA does: a repeated identical state fires no event.
 
@@ -291,7 +355,7 @@ The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/w
 
 ## Build order and status
 
-The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to 11 came out of the first real install and are in versions 0.2.0 to 0.4.1.
+The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to 11 came out of the first real install and are in versions 0.2.0 to 0.4.1. Step 12 starts the phone side and is in version 0.5.0.
 
 1. **Skeleton:** app manifest, container, ingress page in the HA sidebar.
 2. **Database and people:** schema, migrations, people CRUD page.
@@ -304,17 +368,19 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 9. **Sensors by hand:** a Sensors page per device with a menu per sensor, replacing the last free-text option.
 10. **Temperature removed:** the kind, its grouping rule and its fixtures. Stored temperature measurements are kept.
 11. **Statistics purged too:** "Purge HA history" also clears HA's long-term statistics (0.4.1).
+12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0).
 
 Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Still open on the real system:
 
 - "Purge HA history" removing the long-term statistics from the real recorder. The command was taken from HA's source and tested against the fake only.
 - hass-omron's behaviour after an HA restart with its entities excluded from the recorder.
+- Phone sync end to end: HA publishing port 8098, and the shortcut on a real iPhone (see [Phone sync](#phone-sync)).
 
 ## Later (not part of this build)
 
 Recorded here so the data model is not designed against them:
 
-- Sync to phones (Apple Health via HealthKit, Android Health Connect, Samsung Health through Health Connect). This needs an installed app on each person's phone; HealthKit has no server API. Writes should use the measurement ID as the sync identifier so reassignments and deletions propagate.
+- A native phone app. Apple Health is served by a shortcut since 0.5.0 (see [Phone sync](#phone-sync)), which cannot change or delete what it stored. A native app with HealthKit could use the measurement ID as the sync identifier so reassignments and deletions propagate, and could sync in the background. Android Health Connect, and Samsung Health through it, need an installed app in any case.
 - Assignment from a push notification ("who measured?") instead of the web UI.
 - Suggesting a person for scale readings based on recent weights.
 - Deciding whether measurements are deleted from the app once synced to the phones.

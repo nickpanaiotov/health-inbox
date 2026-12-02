@@ -155,11 +155,131 @@ That is one value per sensor, not a history, and the integrations need it.
   set a sensor by hand where the app got one wrong.
 - **Settings**: connection status, the recorder list, purge, and export (the
   SQLite database, or a CSV of any filtered view).
+- **Phones**, reached from the People page: connect a person's iPhone so
+  their measurements are copied into Apple Health.
 
 Times are shown in your Home Assistant time zone and stored in UTC.
 
 The sidebar entry is visible to administrators only. To show it to other
 users, add `panel_admin: false` to the app's `config.yaml`.
+
+## Sending measurements to an iPhone
+
+A person's measurements can be copied into Apple Health on their iPhone. No
+app is installed for this: a shortcut in Apple's Shortcuts app fetches the
+measurements over the home network and logs them, and an automation runs it
+by itself.
+
+What to know before you start:
+
+- **Home network only.** The phone talks to the app directly, on port 8098
+  of the Home Assistant machine. It works while the phone is on your Wi-Fi.
+  Do not forward that port from the internet.
+- **Not encrypted.** The connection is plain HTTP. Someone who can listen in
+  on your home network could read the values in transit.
+- **No corrections.** A shortcut can add to Apple Health but cannot change
+  or remove what it added. If you reassign or delete a measurement after it
+  was sent, the app tells you, and you remove it in the Health app by hand.
+- **What is sent.** Weight, blood pressure, and pulse as a heart rate.
+  Impedance and the cuff's flags have no place in Apple Health.
+
+### 1. Make the shortcut, once
+
+In the Shortcuts app, create a shortcut and name it exactly **Health
+Inbox**. Add these actions in this order. The names are the ones the
+Shortcuts app uses in English; a few may be worded slightly differently on
+your iOS version.
+
+1. **If**: `Shortcut Input` `has any value`.
+2. Inside the If: **Save File**. File: `Shortcut Input`. Turn off "Ask Where
+   to Save". Folder: Shortcuts. Subpath: `health-inbox.txt`. Turn on
+   "Overwrite If File Exists".
+3. **End If** (it is added with the If; leave "Otherwise" empty or delete it).
+4. **Get File from Folder**: folder Shortcuts, path `health-inbox.txt`.
+5. **Get Contents of URL**: URL is the `File` from step 4.
+6. **Get Dictionary Value**: get `Value` for `weight` in `Contents of URL`.
+7. **Repeat with Each** item in that `Dictionary Value`. Inside it:
+   - **Log Health Sample**: Type `Weight`. Value: `Repeat Item`, and choose
+     its key `value`; unit kg. Date: `Repeat Item`, key `date`.
+   - **Get Contents of URL**: URL is `Repeat Item`, key `ack`.
+8. **Get Dictionary Value**: `Value` for `blood_pressure` in the `Contents of
+   URL` of step 5.
+9. **Repeat with Each** item in it. Inside:
+   - **Log Health Sample**: Type `Blood Pressure`. Systolic: `Repeat Item`,
+     key `systolic`. Diastolic: `Repeat Item`, key `diastolic`. Date:
+     `Repeat Item`, key `date`.
+   - **Get Contents of URL**: `Repeat Item`, key `ack`.
+10. **Get Dictionary Value**: `Value` for `heart_rate` in the `Contents of
+    URL` of step 5.
+11. **Repeat with Each** item in it. Inside:
+    - **Log Health Sample**: Type `Heart Rate`. Value: `Repeat Item`, key
+      `value`. Date: `Repeat Item`, key `date`.
+    - **Get Contents of URL**: `Repeat Item`, key `ack`.
+
+To read a key of `Repeat Item`, tap the variable after inserting it and
+choose the key under "Get Value for Key".
+
+The second "Get Contents of URL" in each loop tells the app that the phone
+has stored that sample, so it is not sent again. If a run is cut off, the
+next one continues where it stopped.
+
+The shortcut holds no address and no key, so you can share it with the rest
+of the household (Share, then Copy iCloud Link or AirDrop).
+
+### 2. Connect the phone
+
+1. In Health Inbox, open **People** and click the number in the **Phones**
+   column of the person the phone belongs to.
+2. Give the phone a name and press **Connect**. Untick "Also send what was
+   measured before now" if only new measurements should go to the phone.
+3. A code appears. Open the Camera on the phone, point it at the code, and
+   tap the banner. The shortcut runs, keeps the address and the phone's key,
+   and fetches for the first time.
+
+If you are looking at Health Inbox on the phone itself, tap **Connect this
+phone** instead of scanning.
+
+Nothing is typed or pasted. The code is shown once, for 15 minutes; the app
+keeps only a fingerprint of the key. The page shows the address the phone
+will use, which you can change if the phone cannot reach it.
+
+On the first run iOS asks whether the shortcut may save a file, connect to
+the address, and write each kind of data to Health. Choose **Always Allow**,
+or the automation will stop to ask.
+
+### 3. Let it run by itself
+
+In the Shortcuts app, open **Automation** and add a personal automation,
+for example **Wi-Fi**: when the phone joins your home network. Set it to
+**Run Immediately** and let it run the **Health Inbox** shortcut. A time of
+day works as well.
+
+### Managing phones
+
+The **Phones** page of a person lists each connected phone, when it last
+fetched, and how many measurements it has stored. **Disconnect** makes a
+phone's key useless at once. What the phone already stored stays there.
+
+A measurement's page shows which phones it was sent to.
+
+To turn phone sync off altogether, clear port 8098 under the app's
+**Configuration → Network** in Home Assistant.
+
+### If it does not work
+
+- **The Camera does not offer to open the code.** Check that the shortcut
+  exists and is named exactly "Health Inbox".
+- **The shortcut cannot connect.** The phone must be on the home network and
+  able to reach the address on the pairing page. Try the IP address of the
+  Home Assistant machine in place of its name.
+- **"Log Health Sample" rejects the date.** Put a **Get Dates from Input**
+  action before it and use its result as the date.
+- **Check the app's side without a phone.** The repository's README
+  describes a small script that does what the shortcut does.
+
+The shortcut recipe was written from the Shortcuts app's documented
+actions. It could not be run where the app was developed, so expect to
+adjust a detail on first use.
 
 ## Backups
 
