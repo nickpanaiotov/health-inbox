@@ -289,14 +289,12 @@ Confirmed on the real system:
 
 Still to do on the real system:
 
-- **The shortcut on a real iPhone.** The shortcut was made on an iPhone
-  and its steps are tested against the app, but it has not been run there
-  against the real app. To confirm: the Storage actions keep the code
-  between runs, "Log Health Sample" stores the weight, blood pressure and
-  heart rate with the right values and dates, and the automation runs
-  unattended. `shortcut/README.md` names the one doubtful field.
-- **The sync port on a real Supervisor.** Port 8098 is declared in the
-  manifest; that Home Assistant publishes it has not been confirmed.
+- **The shortcut on a real iPhone.** The owner ran it against the real app
+  through an https address: weights, heart rates and diastolic values
+  arrived right, and the systolic value arrived as 1 because of a wrong
+  unit in the generated shortcut, corrected in 0.5.2. To confirm: the
+  corrected systolic value, that the Storage actions keep the code between
+  runs, and that the automation runs unattended.
 - **Purging statistics.** The purge now also clears long-term statistics,
   with a command taken from Home Assistant's source and tested against the
   fake only. Confirm that the old values are gone after running it.
