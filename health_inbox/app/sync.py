@@ -16,6 +16,10 @@ The first address is also what the pairing code holds, for the shortcut to
 scan and keep. A person who opens it in a browser instead, by scanning the
 code with the Camera, gets a page with a button that hands the address to
 the shortcut.
+
+The port speaks plain HTTP. For https, a reverse proxy that holds a
+certificate is put in front of it, and the owner saves the proxy's address
+in the UI. Answers then carry https links, see `SyncApp.handle`.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ import logging
 import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from . import db, present
 from .config import Config
@@ -46,6 +50,9 @@ SHORTCUT_NAME = "Health Inbox"
 
 _TO_KG = {"kg": 1.0, "g": 0.001, "lb": 0.45359237, "lbs": 0.45359237, "st": 6.35029318}
 _HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:]+\](:\d{1,5})?$")
+_HOSTNAME = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
+# The setting that holds the address phones are given, when the owner fixed it.
+ADDRESS_SETTING = "sync_address"
 
 
 class Page(str):
@@ -56,6 +63,30 @@ def connect_link(sync_url: str) -> str:
     """A link that runs the shortcut on an iPhone with the phone's address
     as its input, for the shortcut to keep."""
     return f"shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(sync_url, safe='')}"
+
+
+def parse_address(text: str, default_port: int) -> str | None:
+    """Tidy an address the owner typed: "https://name", "http://name:port",
+    or a bare host, which means plain HTTP on the sync port. None if it is
+    not an address a phone could be given."""
+    text = text.strip()
+    bare = "://" not in text
+    parts = urlsplit(f"http://{text}" if bare else text)
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if (
+        parts.scheme not in ("http", "https")
+        or not _HOSTNAME.match(parts.hostname or "")
+        or parts.path not in ("", "/")
+        or parts.query or parts.fragment or parts.username or parts.password
+        or port == 0
+    ):
+        return None
+    if port is None and bare:
+        port = default_port
+    return f"{parts.scheme}://{parts.hostname}" + (f":{port}" if port else "")
 
 
 def _plain(number: float) -> int | float:
@@ -116,7 +147,13 @@ class SyncApp:
         self.config = config
         self.status = status
 
-    def handle(self, method: str, path: str, host: str, browser: bool = False) -> tuple[int, dict | Page]:
+    def handle(
+        self, method: str, path: str, host: str, browser: bool = False, scheme: str = "http"
+    ) -> tuple[int, dict | Page]:
+        """Answer one request. `host` and `scheme` are how the phone reached
+        the app, as far as the request says: they shape the links in the
+        answer, so that a phone that came through an https proxy is sent
+        back through it."""
         parts = path.split("?", 1)[0].strip("/").split("/")
         if len(parts) < 2 or parts[0] != "s" or method not in ("GET", "POST"):
             return 404, {"error": "not found"}
@@ -129,7 +166,13 @@ class SyncApp:
             if len(parts) == 2 and method == "GET":
                 if not _HOST.match(host or ""):
                     return 400, {"error": "bad host"}
-                address = f"http://{host}/s/{parts[1]}"
+                if scheme != "https":
+                    # A proxy that does not say it took the request over
+                    # https: the address the owner saved settles it.
+                    saved = urlsplit(db.get_setting(conn, ADDRESS_SETTING) or "")
+                    if saved.scheme == "https" and saved.netloc == host.lower():
+                        scheme = "https"
+                address = f"{scheme}://{host}/s/{parts[1]}"
                 if browser:
                     # The pairing code was opened with the Camera. Nothing is
                     # fetched or recorded: offer to hand it to the shortcut.
@@ -184,8 +227,13 @@ class _Handler(BaseHTTPRequestHandler):
         browser = "text/html" in (self.headers.get("Accept") or "") and (
             self.headers.get("User-Agent") or ""
         ).startswith("Mozilla/")
+        # Behind a reverse proxy, the address the phone used is in the
+        # forwarded headers. They only shape links sent back to this caller.
+        forwarded = (self.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+        host = forwarded if _HOST.match(forwarded) else (self.headers.get("Host") or "")
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
         try:
-            status, answer = self.app.handle(method, self.path, self.headers.get("Host") or "", browser)
+            status, answer = self.app.handle(method, self.path, host, browser, "https" if proto == "https" else "http")
         except Exception:  # noqa: BLE001
             _LOG.exception("Error while handling a sync request")
             status, answer = 500, {"error": "server error"}

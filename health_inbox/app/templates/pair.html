@@ -17,11 +17,11 @@
 <p class="hint">The phone will use <code>$address</code>, $address_source.</p>
 <details>
   <summary>Change the address</summary>
-  <form class="inline" method="get" action="pair">
+  <form class="inline" method="post" action="pair">
     <input type="hidden" name="link" value="$link">
     <input type="hidden" name="key" value="$key">
-    <label>Host <input type="text" name="host" value="$host" autocomplete="off" spellcheck="false"></label>
-    <label>Port <input type="text" name="port" value="$port" inputmode="numeric" size="6" autocomplete="off"></label>
-    <button type="submit">Update the code</button>
+    <label>Address <input type="text" name="address" value="$saved" placeholder="https://health.example.com" size="34" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button type="submit">Save</button>
   </form>
+  <p class="hint">Enter the address phones should use, for example the <code>https://</code> address of a reverse proxy that forwards to this app's port. It is remembered for every phone connected later. Leave it empty to let the app choose.</p>
 </details>

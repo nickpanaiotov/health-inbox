@@ -275,6 +275,61 @@ class SyncServerTests(SyncTestCase):
         self.assertEqual(self.app.handle("GET", "/", HOST, browser=True), (404, {"error": "not found"}))
         self.assertEqual(self.ack(self.weight, "weight"), (200, {"ok": True}))
 
+    def test_links_follow_the_scheme_the_phone_came_in_by(self):
+        ack = lambda answer: answer["weight"][0]["ack"]  # noqa: E731
+        self.assertTrue(ack(self.listing()).startswith(f"http://{HOST}/s/{self.token}/ack/"))
+        # A reverse proxy that says it took the request over https.
+        status, answer = self.app.handle("GET", f"/s/{self.token}", "health.example.com", scheme="https")
+        self.assertTrue(ack(answer).startswith(f"https://health.example.com/s/{self.token}/ack/"), ack(answer))
+        _, page = self.app.handle("GET", f"/s/{self.token}", "health.example.com", browser=True, scheme="https")
+        self.assertIn("text=https%3A%2F%2Fhealth.example.com%2Fs%2F" + self.token, page)
+        # A proxy that says nothing: the address the owner saved settles it,
+        # for that address only.
+        db.set_setting(self.conn, sync.ADDRESS_SETTING, "https://ha.example.com:8443")
+        _, answer = self.app.handle("GET", f"/s/{self.token}", "HA.example.com:8443")
+        self.assertTrue(ack(answer).startswith("https://HA.example.com:8443/s/"), ack(answer))
+        _, answer = self.app.handle("GET", f"/s/{self.token}", "192.168.1.20:8098")
+        self.assertTrue(ack(answer).startswith("http://192.168.1.20:8098/s/"), ack(answer))
+
+    def test_forwarded_headers_of_a_reverse_proxy(self):
+        import http.client
+        from urllib.parse import urlsplit
+
+        base = self.serve(make_sync_server, self.app)
+        local = urlsplit(base).netloc
+        cases = (
+            ({"X-Forwarded-Proto": "https", "Host": "health.example.com"}, "https://health.example.com/s/"),
+            ({"X-Forwarded-Proto": "https, http", "X-Forwarded-Host": "health.example.com, inner", "Host": "10.0.0.9:8098"},
+             "https://health.example.com/s/"),
+            ({"X-Forwarded-Proto": "HTTPS", "Host": "ha.example.com:8443"}, "https://ha.example.com:8443/s/"),
+            ({"X-Forwarded-Proto": "javascript", "X-Forwarded-Host": "evil host/", "Host": local}, f"http://{local}/s/"),
+            ({"Host": local}, f"http://{local}/s/"),
+        )
+        for headers, expected in cases:
+            with self.subTest(headers=headers):
+                connection = http.client.HTTPConnection(local, timeout=5)
+                connection.putrequest("GET", f"/s/{self.token}", skip_host=True)
+                for name, value in headers.items():
+                    connection.putheader(name, value)
+                connection.endheaders()
+                response = connection.getresponse()
+                answer = json.loads(response.read())
+                connection.close()
+                self.assertTrue(answer["weight"][0]["ack"].startswith(expected), answer["weight"][0]["ack"])
+
+    def test_addresses_an_owner_may_type(self):
+        for typed, expected in (
+            ("https://health.example.com", "https://health.example.com"),
+            (" HTTPS://Ha.Example.com:8443/ ", "https://ha.example.com:8443"),
+            ("http://192.168.1.20", "http://192.168.1.20"),
+            ("192.168.1.20", "http://192.168.1.20:8098"),
+            ("homeassistant.local:9100", "http://homeassistant.local:9100"),
+        ):
+            self.assertEqual(sync.parse_address(typed, 8098), expected, typed)
+        for typed in ("", "https://", "ftp://x", "https://a b", "https://x/path", "https://x?y=1", "https://u:p@x",
+                      "x:99999", "https://x:0", "http://[::1]:8098", "javascript:alert(1)"):
+            self.assertIsNone(sync.parse_address(typed, 8098), typed)
+
     def test_only_a_browser_is_given_the_page(self):
         import http.client
         from urllib.parse import urlsplit

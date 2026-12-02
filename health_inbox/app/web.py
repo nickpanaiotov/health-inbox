@@ -32,7 +32,7 @@ from .config import Config
 from .ha import HaError, clear_statistics, rest_post
 from .ingest import Status
 from .render import Safe, esc, join, options, render
-from .sync import SHORTCUT_NAME, connect_link
+from .sync import ADDRESS_SETTING, SHORTCUT_NAME, connect_link, parse_address
 
 _LOG = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ _ADDRESS_SOURCES = {
     "browser": "the address this page was opened through",
     "internal": "the internal address set in Home Assistant, since this page was not opened from the home network",
     "default": "the usual name of Home Assistant on a home network. Change it if that is not right here",
-    "hand": "the address you entered",
+    "saved": "the address saved for phones",
 }
 MAX_FORM_BYTES = 1024 * 1024
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -156,6 +156,7 @@ class WebApp:
             ("GET", "phones"): self._phones,
             ("POST", "phones"): self._phones_action,
             ("GET", "pair"): self._pair,
+            ("POST", "pair"): self._pair_action,
             ("GET", "devices"): self._devices,
             ("POST", "devices"): self._devices_action,
             ("GET", "device"): self._device,
@@ -565,38 +566,54 @@ class WebApp:
         # the app, never how a phone does.
         return not address.is_global and address not in _SUPERVISOR_NETWORK
 
-    def _sync_address(self, request: Request) -> tuple[str, int, str, str]:
-        """The address a phone should use: (host, port, where the host came from, seen).
+    def _sync_address(self, request: Request, conn) -> tuple[str, str, str]:
+        """The address a phone should use: (address, where it came from, seen).
 
-        The host is the one the browser itself uses to reach Home Assistant,
-        which is the address known to work on this network. The server reads
-        it from the request headers, and the page's script reports it from
-        `window.location` (the `browser` parameter) in case a proxy on the
-        way hid it. `seen` is what the headers said, for that script to
-        compare. If the browser came in from the internet, Home Assistant's
-        internal URL is used. A host given by hand wins over all of that.
+        An address the owner saved wins: only they know of a reverse proxy
+        in front of the sync port, and that is the way to an https address.
+
+        Without one, the host is the one the browser itself uses to reach
+        Home Assistant, which is known to work on this network, with plain
+        HTTP on the sync port. The server reads it from the request headers,
+        and the page's script reports it from `window.location` (the
+        `browser` parameter) in case a proxy on the way hid it. `seen` is
+        what the headers said, for that script to compare. If the browser
+        came in by a name from the internet, Home Assistant's internal URL
+        is used.
         """
         seen = (
             urlsplit("//" + (request.headers.get("x-forwarded-host") or "")).hostname
             or urlsplit("//" + (request.headers.get("host") or "")).hostname
             or ""
         )
+        saved = db.get_setting(conn, ADDRESS_SETTING)
+        if saved:
+            return saved, "saved", seen
         candidates = [
             ("browser", request.q("browser")),
             ("browser", seen),
             ("internal", urlsplit(self.status.snapshot().get("internal_url") or "").hostname or ""),
         ]
-        if _HOSTNAME.match(request.q("host")):
-            source, host = "hand", request.q("host")
-        else:
-            source, host = next(
-                (c for c in candidates if _HOSTNAME.match(c[1]) and self._on_home_network(c[1])),
-                ("default", "homeassistant.local"),
+        source, host = next(
+            (c for c in candidates if _HOSTNAME.match(c[1]) and self._on_home_network(c[1])),
+            ("default", "homeassistant.local"),
+        )
+        return f"http://{host}:{self.config.sync_port or 8098}", source, seen
+
+    def _pair_action(self, request: Request, conn) -> Response:
+        """Save, or clear, the address that pairing codes carry."""
+        target = "pair?" + urlencode({"link": _int(request.f("link")) or 0, "key": request.f("key")})
+        typed = request.f("address")
+        if not typed:
+            db.set_setting(conn, ADDRESS_SETTING, None)
+            return self._redirect(target, msg="The address is chosen automatically again.")
+        address = parse_address(typed, self.config.sync_port or 8098)
+        if address is None:
+            return self._redirect(
+                target, err="That is not an address. Enter for example https://health.example.com or 192.168.1.20."
             )
-        port = _int(request.q("port")) or 0
-        if not 1 <= port <= 65535:
-            port = self.config.sync_port or 8098
-        return host, port, source, seen
+        db.set_setting(conn, ADDRESS_SETTING, address)
+        return self._redirect(target, msg=f"Saved. This code and the codes of phones connected later use {address}.")
 
     def _pair(self, request: Request, conn) -> Response:
         link = db.get_link(conn, _int(request.q("link")) or 0)
@@ -608,8 +625,8 @@ class WebApp:
         if entry is None or entry[0] != link["id"] or entry[2] <= time.monotonic():
             content = render("pair_expired.html", phone=link["name"], back=back)
             return self._page("Connect a phone", content, request, current="")
-        host, port, source, seen = self._sync_address(request)
-        sync_url = f"http://{host}:{port}/s/{entry[1]}"
+        address, source, seen = self._sync_address(request, conn)
+        sync_url = f"{address}/s/{entry[1]}"
         minutes = max(1, math.ceil((entry[2] - time.monotonic()) / 60))
         # The code holds the address itself: the shortcut scans it and keeps
         # it. The button is for a phone that shows this page and so cannot
@@ -621,14 +638,13 @@ class WebApp:
             person_name=link["person_name"],
             code=Safe(qr.svg(sync_url, title="Pairing code")),
             deep_link=deep_link,
-            address=f"http://{host}:{port}",
+            address=address,
             address_source=_ADDRESS_SOURCES[source],
-            host=host,
-            port=port,
+            saved=address if source == "saved" else "",
             # For the page's script: what the server took the browser's
             # address to be, and whether the address was already settled.
             seen=seen,
-            settled="yes" if request.q("host") or request.q("browser") else "no",
+            settled="yes" if source == "saved" or request.q("browser") else "no",
             link=link["id"],
             key=request.q("key"),
             back=back,

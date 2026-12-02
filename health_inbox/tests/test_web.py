@@ -721,17 +721,54 @@ class PhonesPageTests(WebTestCase):
         html = self.text(self.get(location, **{"x-forwarded-host": "abcdef.ui.nabu.casa"}))
         self.assertIn("<code>http://homeassistant.local:8098</code>, the usual name of Home Assistant", html)
 
-    def test_the_address_can_be_changed_by_hand(self):
+    def save_address(self, location, address):
+        """Submit the "Change the address" form of a pairing page."""
+        link_id = re.search(r"link=(\d+)", location).group(1)
+        key = re.search(r"key=([^&]+)", location).group(1)
+        response = self.post("pair", {"link": link_id, "key": key, "address": address})
+        self.assertEqual(response.status, 303)
+        target = dict(response.headers)["Location"]
+        self.assertTrue(target.startswith(f"pair?link={link_id}&key={key}"), target)
+        return self.text(self.get(target))
+
+    def test_an_https_address_can_be_saved_for_phones(self):
+        self.status.update(internal_url="http://ha.lan:8123")
+        html, location = self.connect(**{"x-forwarded-host": "192.168.1.20"})
+        token = self.token_in(html)
+        self.assertIn('name="address" value=""', html)
+        # A reverse proxy with a certificate stands in front of the sync port.
+        changed = self.save_address(location, " https://Health.Example.com/ ")
+        self.assertIn("<code>https://health.example.com</code>, the address saved for phones.", changed)
+        self.assertIn("https%3A%2F%2Fhealth.example.com%2Fs%2F" + token, changed)
+        self.assertIn('name="address" value="https://health.example.com"', changed)
+        self.assertIn('data-settled="yes"', changed)
+        self.assertIn("Saved.", changed)
+        from app import qr
+
+        self.assertIn(qr.svg(f"https://health.example.com/s/{token}", title="Pairing code"), changed)
+        # It is remembered: the next phone gets it without asking, wherever
+        # the page is opened from.
+        later, _ = self.connect(name="Second phone", **{"x-forwarded-host": "10.0.0.5"})
+        self.assertIn("<code>https://health.example.com</code>", later)
+        self.assertEqual(db.get_setting(self.conn, "sync_address"), "https://health.example.com")
+        # A bare host means plain HTTP on the sync port.
+        self.assertIn("<code>http://192.168.7.7:8098</code>", self.save_address(location, "192.168.7.7"))
+        self.assertIn("<code>https://ha.example.com:8443</code>", self.save_address(location, "https://ha.example.com:8443"))
+
+    def test_nonsense_is_not_saved_and_an_empty_address_means_automatic(self):
         self.status.update(internal_url="http://ha.lan:8123")
         _, location = self.connect()
-        changed = self.text(self.get(location + "&host=ha.example.com&port=9100&browser=192.168.1.20"))
-        self.assertIn("<code>http://ha.example.com:9100</code>, the address you entered.", changed)
-        self.assertIn("http%3A%2F%2Fha.example.com%3A9100%2Fs%2F", changed)
-        self.assertIn('data-settled="yes"', changed)
-        self.assertIn("<summary>Change the address</summary>", changed)
-        # Nonsense is ignored, not put into the code.
-        ignored = self.text(self.get(location + "&host=a%20b%2F..&port=99999"))
-        self.assertIn("<code>http://ha.lan:8098</code>", ignored)
+        self.save_address(location, "https://health.example.com")
+        for nonsense in ("a b/..", "ftp://health.example.com", "https://health.example.com/path", "https://u:p@x", "x:99999"):
+            page = self.save_address(location, nonsense)
+            self.assertIn("That is not an address.", page)
+            self.assertIn("<code>https://health.example.com</code>", page)
+        cleared = self.save_address(location, "")
+        self.assertIn("<code>http://ha.lan:8098</code>, the internal address set in Home Assistant", cleared)
+        self.assertIn("chosen automatically again", cleared)
+        self.assertIsNone(db.get_setting(self.conn, "sync_address"))
+        # The old way of passing a host in the page's address does nothing.
+        self.assertIn("<code>http://ha.lan:8098</code>", self.text(self.get(location + "&host=evil.example.com&port=1")))
 
     def test_what_counts_as_the_home_network(self):
         for host in ("homeassistant.local", "HomeAssistant.Local.", "homeassistant", "ha.lan", "ha.home.arpa",

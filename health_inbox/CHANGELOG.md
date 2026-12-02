@@ -15,6 +15,9 @@
   network. It serves nothing but the sync calls, and nothing at all until a
   phone is connected. Clear the port in the app's Network settings to turn
   it off.
+- That port speaks plain HTTP. For https, put a reverse proxy that holds a
+  certificate in front of it and save the proxy's address under **Change the
+  address** on the page with the code. The documentation has the steps.
 - A measurement's page shows which phones it was sent to, and reassigning
   or deleting a sent measurement says that the phone has to be corrected by
   hand.

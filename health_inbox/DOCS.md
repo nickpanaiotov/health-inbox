@@ -175,8 +175,10 @@ What to know before you start:
 - **Home network only.** The phone talks to the app directly, on port 8098
   of the Home Assistant machine. It works while the phone is on your Wi-Fi.
   Do not forward that port from the internet.
-- **Not encrypted.** The connection is plain HTTP. Someone who can listen in
-  on your home network could read the values in transit.
+- **Plain HTTP unless you add a proxy.** By itself the connection is not
+  encrypted, so someone who can listen in on your home network could read
+  the values in transit. With a reverse proxy that holds a certificate the
+  phone uses https; see "Using https through a reverse proxy" below.
 - **No corrections.** A shortcut can add to Apple Health but cannot change
   or remove what it added. If you reassign or delete a measurement after it
   was sent, the app tells you, and you remove it in the Health app by hand.
@@ -275,8 +277,9 @@ be shown again: disconnect the phone and connect it once more.
 The address in the code is the one your browser uses to reach Home
 Assistant, so open the page from the home network, not from outside. If the
 page is opened from outside, the internal address set in Home Assistant is
-used. The page shows the address, and **Change the address** lets you set
-another if the phone cannot reach it.
+used. The page shows the address, and **Change the address** lets you save
+another, for example the https address of a reverse proxy. A saved address
+is used for every phone connected later.
 
 On the first run iOS asks whether the shortcut may use the camera, connect
 to the address, and write each kind of data to Health. Choose **Always
@@ -292,6 +295,36 @@ In the Shortcuts app, open **Automation** and add a personal automation,
 for example **Wi-Fi**: when the phone joins your home network. Set it to
 **Run Immediately** and let it run the **Health Inbox** shortcut. A time of
 day works as well.
+
+### Using https through a reverse proxy
+
+The app's port speaks plain HTTP, and the app cannot make a certificate
+that phones trust. If you already run a reverse proxy with such a
+certificate, for example on a Synology NAS with a Let's Encrypt
+certificate, let it forward to the app and give the phones its address:
+
+1. In the proxy, add an entry that listens on https and forwards to
+   `http://<address of the Home Assistant machine>:8098`. The simplest is
+   to reuse the name you already have a certificate for and pick another
+   port, for example `https://ha.example.com:8098`. A name of its own, such
+   as `https://health.example.com`, works too if the certificate covers it.
+   On a Synology NAS with DSM 7 this is under **Control Panel → Login
+   Portal → Advanced → Reverse Proxy**.
+2. In Health Inbox, connect a phone. On the page with the code, open
+   **Change the address**, enter the https address and press **Save**. The
+   code changes at once, and the address is remembered for the next phones.
+3. A phone that was connected before keeps the address it scanned.
+   Disconnect it and connect it again to move it to https.
+
+What to know:
+
+- The proxy must pass on the host name the phone asked for. That is the
+  usual behaviour, and what a Synology does.
+- Only the stretch between the phone and the proxy is encrypted. From the
+  proxy to the app the connection stays plain HTTP, inside your network.
+- If the proxy can be reached from the internet, so can this entry. Limit
+  it to your home network in the proxy, on a Synology with an access
+  control profile. Otherwise the key in the address is the only protection.
 
 ### Managing phones
 
@@ -315,6 +348,9 @@ To turn phone sync off altogether, clear port 8098 under the app's
 - **The shortcut cannot connect.** The phone must be on the home network and
   able to reach the address on the pairing page. Try the IP address of the
   Home Assistant machine in place of its name.
+- **The https address does not work.** Check that the proxy entry forwards
+  to port 8098 with HTTP as the destination protocol, and that the
+  certificate covers the name in the address.
 - **"Log Health Sample" rejects the date.** Put a **Get Dates from Input**
   action before it and use its result as the date.
 - **Check the app's side without a phone.** The repository's README

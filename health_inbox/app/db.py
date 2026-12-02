@@ -111,6 +111,13 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX sync_delivery_measurement ON sync_delivery(measurement_id);
     """,
+    # v5: what the owner sets in the UI, starting with the address phones use.
+    """
+    CREATE TABLE setting (
+      key    TEXT PRIMARY KEY,
+      value  TEXT NOT NULL
+    );
+    """,
 )
 
 
@@ -640,6 +647,23 @@ def delete_link(conn: sqlite3.Connection, link_id: int) -> bool:
     with conn:
         cur = conn.execute("DELETE FROM sync_link WHERE id = ?", (link_id,))
     return cur.rowcount > 0
+
+
+def get_setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    """Store a setting. An empty value removes it."""
+    with conn:
+        if value:
+            conn.execute(
+                "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+        else:
+            conn.execute("DELETE FROM setting WHERE key = ?", (key,))
 
 
 def touch_link(conn: sqlite3.Connection, link_id: int) -> None:

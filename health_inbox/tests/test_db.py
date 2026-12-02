@@ -42,7 +42,7 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db.MIGRATIONS))
-        self.assertEqual(len(db.MIGRATIONS), 4)
+        self.assertEqual(len(db.MIGRATIONS), 5)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertLessEqual(
             {"person", "device", "measurement", "value", "ingest_cursor", "entity_override", "sync_link", "sync_delivery"},
@@ -318,6 +318,20 @@ class AssignAndFilterTests(DbTestCase):
             copy = db.connect(path)
             self.assertEqual(db.count_measurements(copy, db.Filters(person="all")), 3)
             copy.close()
+
+
+class SettingTests(unittest.TestCase):
+    def test_a_setting_is_stored_replaced_and_removed(self):
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        db.migrate(conn)
+        self.assertIsNone(db.get_setting(conn, "sync_address"))
+        db.set_setting(conn, "sync_address", "http://192.168.1.20:8098")
+        db.set_setting(conn, "sync_address", "https://health.example.com")
+        self.assertEqual(db.get_setting(conn, "sync_address"), "https://health.example.com")
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM setting").fetchone()[0], 1)
+        db.set_setting(conn, "sync_address", None)
+        self.assertIsNone(db.get_setting(conn, "sync_address"))
 
 
 if __name__ == "__main__":
