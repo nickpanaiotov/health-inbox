@@ -677,7 +677,8 @@ class PhonesPageTests(WebTestCase):
         from app import qr
 
         self.assertIn(qr.svg(f"http://192.168.1.20:8098/s/{token}", title="Pairing code"), html)
-        self.assertIn("Run the shortcut on the phone. It has no code yet, so it opens the camera.", html)
+        self.assertIn("Open the Camera on the phone, point it at the code", html)
+        self.assertIn('href="https://www.icloud.com/shortcuts/', html)  # where the phone gets the shortcut
 
     def test_the_page_says_how_long_the_code_stays_valid(self):
         _, location = self.connect()

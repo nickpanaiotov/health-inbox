@@ -266,6 +266,8 @@ class SyncServerTests(SyncTestCase):
         )
         self.assertIn(f'href="{link.replace("&", "&amp;")}"', page)
         self.assertIn("<strong>Ana&#x27;s iPhone</strong>", page)
+        # The page first offers the shortcut itself, then to connect.
+        self.assertLess(page.index(f'href="{sync.SHORTCUT_LINK}"'), page.index("Connect this phone"))
         self.assertNotIn("72.4", page)  # no measurement is shown
         # Looking at the page is not a fetch.
         self.assertIsNone(db.get_link(self.conn, self.link)["last_seen_at"])

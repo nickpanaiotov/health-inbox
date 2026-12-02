@@ -64,7 +64,7 @@ in [`DOCS.md`](health_inbox/DOCS.md).
 ```
 repository.yaml
 assets/               icon.svg and logo.svg, the sources of the two PNGs below
-shortcut/             the iPhone shortcut as a file, and how to sign it on a Mac
+shortcut/             a readable copy of the iPhone shortcut that phones add from a link
 health_inbox/
   config.yaml        app manifest: ingress, homeassistant_api, options schema
   icon.png, logo.png shown in the app store and on the app page
@@ -289,12 +289,12 @@ Confirmed on the real system:
 
 Still to do on the real system:
 
-- **The shortcut on a real iPhone.** The recipe in `DOCS.md` was written
-  from the Shortcuts app's documented actions and has not been run. To
-  confirm: the Storage actions of iOS 27 work as the recipe says, the
-  shortcut's scan reads the pairing code, "Log Health Sample" takes the
-  weight, blood pressure and heart rate with the date as given, and the
-  automation runs unattended.
+- **The shortcut on a real iPhone.** The shortcut was made on an iPhone
+  and its steps are tested against the app, but it has not been run there
+  against the real app. To confirm: the Storage actions keep the code
+  between runs, "Log Health Sample" stores the weight, blood pressure and
+  heart rate with the right values and dates, and the automation runs
+  unattended. `shortcut/README.md` names the one doubtful field.
 - **The sync port on a real Supervisor.** Port 8098 is declared in the
   manifest; that Home Assistant publishes it has not been confirmed.
 - **Purging statistics.** The purge now also clears long-term statistics,

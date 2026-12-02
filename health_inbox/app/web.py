@@ -32,7 +32,7 @@ from .config import Config
 from .ha import HaError, clear_statistics, rest_post
 from .ingest import Status
 from .render import Safe, esc, join, options, render
-from .sync import ADDRESS_SETTING, SHORTCUT_NAME, connect_link, parse_address
+from .sync import ADDRESS_SETTING, SHORTCUT_LINK, SHORTCUT_NAME, connect_link, parse_address
 
 _LOG = logging.getLogger(__name__)
 
@@ -649,6 +649,7 @@ class WebApp:
             key=request.q("key"),
             back=back,
             shortcut=SHORTCUT_NAME,
+            shortcut_link=SHORTCUT_LINK,
             validity=f"{minutes} minute" + ("" if minutes == 1 else "s"),
         )
         return self._page("Connect a phone", content, request, current="")

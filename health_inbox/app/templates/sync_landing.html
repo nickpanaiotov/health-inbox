@@ -7,14 +7,22 @@
 <title>Health Inbox</title>
 <style>
 body { font: 17px/1.5 -apple-system, system-ui, sans-serif; margin: 2rem auto; max-width: 30rem; padding: 0 1.2rem; }
-a.button { display: block; padding: .8rem 1rem; border-radius: .6rem; background: #0a66c2; color: #fff; font-weight: 600; text-align: center; text-decoration: none; }
+ol { padding-left: 1.3rem; }
+li { margin-bottom: 1.4rem; }
+a.button { display: block; margin-top: .5rem; padding: .8rem 1rem; border-radius: .6rem; background: #0a66c2; color: #fff; font-weight: 600; text-align: center; text-decoration: none; }
+a.button.plain { background: none; border: 1px solid; color: inherit; }
 p.hint { opacity: .7; }
 </style>
 </head>
 <body>
 <h1>Health Inbox</h1>
-<p>This code connects <strong>$phone</strong> to the measurements of <strong>$person</strong>.</p>
-<p><a class="button" href="$connect">Connect this phone</a></p>
-<p class="hint">The button runs the shortcut named $shortcut, which keeps the code. The shortcut can also read the code by itself: run it and point the camera at the code.</p>
+<p>This connects <strong>$phone</strong> to the measurements of <strong>$person</strong>.</p>
+<ol>
+  <li>Add the shortcut named $shortcut. Skip this if the phone has it already.
+    <a class="button plain" href="$get">Add the shortcut</a></li>
+  <li>Come back to this page and connect.
+    <a class="button" href="$connect">Connect this phone</a></li>
+</ol>
+<p class="hint">Connecting runs the shortcut once. It keeps this phone's code and fetches for the first time. Allow what it asks for.</p>
 </body>
 </html>

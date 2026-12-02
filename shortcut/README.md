@@ -1,21 +1,53 @@
-# The Health Inbox shortcut, as a file
+# The Health Inbox shortcut
 
-The shortcut that copies a person's measurements into Apple Health can be
-put together by hand in the Shortcuts app, as `health_inbox/DOCS.md`
-describes. This folder holds the same shortcut as a file, so that it does
-not have to be built action by action.
+The shortcut that copies a person's measurements into Apple Health on their
+iPhone. Phones get it from Apple's page for it while they are being
+connected:
 
-- `build.py` writes the shortcut from a script. Run `make shortcut` after
-  changing it.
-- `Health Inbox.unsigned.shortcut` is what it writes. A test keeps the two
-  in step.
+https://www.icloud.com/shortcuts/711b74182f994f498b1de7a5c6f26e56
 
-The file holds no address and no key. It is the same for every phone.
+The app offers that link on the pairing page and on the page a phone sees
+after scanning the code. It is `SHORTCUT_LINK` in `health_inbox/app/sync.py`.
 
-## Signing it
+## What is in this folder
 
-An iPhone only accepts a shortcut file that Apple's tools have signed. That
-takes a Mac that is signed in to iCloud:
+`Health Inbox.unsigned.shortcut` is a readable copy of what the link
+serves: the list of the shortcut's 29 actions as a property list. It is
+here so that the shortcut can be reviewed, and so that the tests can run it.
+`health_inbox/tests/shortcut_runner.py` follows the actions step by step
+against the app, with real requests, and stands in only for the iPhone
+itself: the camera, the shortcut's Storage, and Apple Health.
+
+The shortcut holds no address and no key. It is the same for every phone.
+
+## Where it came from
+
+It was made on iOS 27 by describing it to Siri in the Shortcuts app. The
+description is in `health_inbox/DOCS.md`, under "Making the shortcut
+yourself".
+
+## Still to check on a phone
+
+The tests cover the steps, not what Apple Health does with them. In the
+blood pressure action the file names the type "Systolic Blood Pressure" and
+gives the first value the unit `Pa` and the second `mmHg`. Whether the
+Health app shows the right systolic value has to be seen on a phone. If
+not, set the unit to mmHg in the editor and share the shortcut again.
+
+## Replacing it
+
+1. Change the shortcut on an iPhone and share it (Share, then Copy iCloud
+   Link). Share it from a phone that has not run it, or check that the copy
+   holds no stored code.
+2. The link ends in an id. `https://www.icloud.com/shortcuts/api/records/<id>`
+   answers with a record whose `fields.shortcut.value.downloadURL` is the
+   unsigned shortcut. Save it here as a property list in XML form.
+3. Put the new link in `SHORTCUT_LINK` and run the tests.
+
+## Without the link
+
+A copy of the file can be signed on a Mac that is signed in to iCloud, and
+added from there:
 
 ```bash
 shortcuts sign --mode anyone --input "shortcut/Health Inbox.unsigned.shortcut" --output "Health Inbox.shortcut"
@@ -24,29 +56,3 @@ shortcuts sign --mode anyone --input "shortcut/Health Inbox.unsigned.shortcut" -
 ```bash
 open "Health Inbox.shortcut"
 ```
-
-The second command adds it to the Shortcuts app on the Mac. With iCloud
-sync on, it appears on the iPhone too. Sending the signed file to the phone
-with AirDrop also works. The shortcut must be named exactly **Health
-Inbox**, which it is when the signed file has that name.
-
-Share it with the household from the Shortcuts app (Share, then Copy iCloud
-Link) before you run it for the first time.
-
-## Check it after adding
-
-The file has not been confirmed on a phone. Open the shortcut in the editor
-and compare it with the recipe in `health_inbox/DOCS.md`. Two kinds of
-action were written without a real example to copy, and may arrive with
-empty fields:
-
-- **Store Content**, **Get Stored Content**, **Delete Stored Content**: the
-  name must be `address` in all of them, and the content of each Store
-  Content is the variable right above it (Shortcut Input in the first, the
-  scanned code in the second). Leave Global Value off.
-- **Log Health Sample**: the value, the date, and for a blood pressure both
-  values, are keys of `Repeat Item`, as in the recipe.
-
-If you correct anything, share the corrected shortcut as an iCloud link.
-The exact form can be read from it and put into `build.py`, which makes the
-file right for the next person.

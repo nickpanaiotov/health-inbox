@@ -168,7 +168,7 @@ users, add `panel_admin: false` to the app's `config.yaml`.
 A person's measurements can be copied into Apple Health on their iPhone. No
 app is installed for this: a shortcut in Apple's Shortcuts app fetches the
 measurements over the home network and logs them, and an automation runs it
-by itself.
+by itself. The phone gets the shortcut while it is being connected.
 
 What to know before you start:
 
@@ -185,17 +185,128 @@ What to know before you start:
 - **What is sent.** Weight, blood pressure, and pulse as a heart rate.
   Impedance and the cuff's flags have no place in Apple Health.
 
-### 1. Make the shortcut, once
+### 1. Connect the phone
 
-The shortcut needs iOS 27 or later, because it keeps the phone's code in the
-shortcut's own Storage, which is new in iOS 27.
+The phone needs iOS 27 or later.
 
-With a Mac you can skip the steps below: the app's repository has the
-shortcut as a file in its `shortcut` folder, with the two commands that
-sign it and add it. That file is new, so check it against these steps once
-it is added.
+1. In Health Inbox, open **People** and click the number in the **Phones**
+   column of the person the phone belongs to.
+2. Give the phone a name and press **Connect**. Untick "Also send what was
+   measured before now" if only new measurements should go to the phone.
+3. A code appears. Open the Camera on the phone, point it at the code, and
+   tap the link it shows. A page opens on the phone.
+4. Tap **Add the shortcut**, and add it in the Shortcuts app. This is needed
+   once per phone. The shortcut is the same for everyone and holds no
+   address and no key.
+5. Go back to the page and tap **Connect this phone**. The shortcut runs,
+   keeps the address and the phone's key in its own storage, and fetches for
+   the first time.
 
-In the Shortcuts app, create a shortcut and name it exactly **Health
+From then on the shortcut reads what it kept. Nothing is saved in a file.
+
+A phone that has the shortcut already can skip the page: run the shortcut,
+and with no code kept yet it opens the camera for the code by itself. If you
+are looking at Health Inbox on the phone itself, the pairing page has both
+buttons next to the code.
+
+The code is valid for 15 minutes, and the page says how long is left. The
+app keeps only a fingerprint of the key, so a code that has run out cannot
+be shown again: disconnect the phone and connect it once more.
+
+The address in the code is the one your browser uses to reach Home
+Assistant, so open the page from the home network, not from outside. If the
+page is opened from outside, the internal address set in Home Assistant is
+used. The page shows the address, and **Change the address** lets you save
+another, for example the https address of a reverse proxy. A saved address
+is used for every phone connected later.
+
+On the first run iOS asks whether the shortcut may use the camera, connect
+to the address, and write each kind of data to Health. Choose **Always
+Allow**, or the automation will stop to ask.
+
+iOS keeps what a shortcut stores together with the shortcut, and syncs it to
+the person's other Apple devices. It can be seen and removed in the
+shortcut's editor.
+
+### 2. Let it run by itself
+
+In the Shortcuts app, open **Automation** and add a personal automation,
+for example **Wi-Fi**: when the phone joins your home network. Set it to
+**Run Immediately** and let it run the **Health Inbox** shortcut. A time of
+day works as well.
+
+### Using https through a reverse proxy
+
+The app's port speaks plain HTTP, and the app cannot make a certificate
+that phones trust. If you already run a reverse proxy with such a
+certificate, for example on a Synology NAS with a Let's Encrypt
+certificate, let it forward to the app and give the phones its address:
+
+1. In the proxy, add an entry that listens on https and forwards to
+   `http://<address of the Home Assistant machine>:8098`. The simplest is
+   to reuse the name you already have a certificate for and pick another
+   port, for example `https://ha.example.com:8098`. A name of its own, such
+   as `https://health.example.com`, works too if the certificate covers it.
+   On a Synology NAS with DSM 7 this is under **Control Panel → Login
+   Portal → Advanced → Reverse Proxy**.
+2. In Health Inbox, connect a phone. On the page with the code, open
+   **Change the address**, enter the https address and press **Save**. The
+   code changes at once, and the address is remembered for the next phones.
+3. A phone that was connected before keeps the address it scanned.
+   Disconnect it and connect it again to move it to https.
+
+What to know:
+
+- The proxy must pass on the host name the phone asked for. That is the
+  usual behaviour, and what a Synology does.
+- Only the stretch between the phone and the proxy is encrypted. From the
+  proxy to the app the connection stays plain HTTP, inside your network.
+- If the proxy can be reached from the internet, so can this entry. Limit
+  it to your home network in the proxy, on a Synology with an access
+  control profile. Otherwise the key in the address is the only protection.
+
+### Managing phones
+
+The **Phones** page of a person lists each connected phone, when it last
+fetched, and how many measurements it has stored. **Disconnect** makes a
+phone's key useless at once. What the phone already stored stays there.
+
+A measurement's page shows which phones it was sent to.
+
+To turn phone sync off altogether, clear port 8098 under the app's
+**Configuration → Network** in Home Assistant.
+
+### Making the shortcut yourself
+
+You do not need this: the pairing page hands the phone a ready-made
+shortcut. If you would rather not add a shortcut from a link, there are two
+ways to make the same one. Name it exactly **Health Inbox**, and share it
+with the household before you run it for the first time, so that your own
+phone's code cannot travel with it.
+
+**Describe it to Siri.** In the Shortcuts app on iOS 27, start a new
+shortcut and give this description. The ready-made shortcut was made this
+way.
+
+```text
+Create a shortcut named "Health Inbox".
+
+1. If Shortcut Input has any value, use Store Content to save it under the name "address", with Global Value off.
+2. Get Stored Content named "address". If it has no value, Scan QR Code and Store Content the scanned text under "address". Then Get Stored Content "address" again.
+3. Get Contents of URL for that stored address. The answer is JSON.
+4. If the JSON value for "error" is "not found", Delete Stored Content "address" and stop the shortcut.
+5. Repeat with each item in the JSON list "weight": Log Health Sample of type Weight, value = the item's "value" in kg, date = the item's "date". Then Get Contents of URL for the item's "ack".
+6. Repeat with each item in the list "blood_pressure": Log Health Sample of type Blood Pressure, systolic = the item's "systolic", diastolic = the item's "diastolic", date = the item's "date". Then Get Contents of URL for the item's "ack".
+7. Repeat with each item in the list "heart_rate": Log Health Sample of type Heart Rate, value = the item's "value", date = the item's "date". Then Get Contents of URL for the item's "ack".
+
+Show no alerts, notifications or results.
+```
+
+Check what it made: each loop holds a Log Health Sample and a Get Contents
+of URL, the values are keys of `Repeat Item`, and both values of the blood
+pressure are in mmHg.
+
+**By hand.** In the Shortcuts app, create a shortcut and name it exactly **Health
 Inbox**. Add these actions in this order. The names are the ones the
 Shortcuts app uses in English; a few may be worded slightly differently on
 your iOS version.
@@ -250,101 +361,14 @@ The second "Get Contents of URL" in each loop tells the app that the phone
 has stored that sample, so it is not sent again. If a run is cut off, the
 next one continues where it stopped.
 
-The shortcut as you built it holds no address and no key, so it is the same
-for everyone in the household. Share it (Share, then Copy iCloud Link or
-AirDrop) before you run it for the first time, so that your own phone's code
-cannot travel with it.
-
 On iOS 26 and earlier there is no Storage. There, use **Save File** and
 **Get File from Folder** with a file in the Shortcuts folder in place of
 "Store Content" and "Get Stored Content".
 
-### 2. Connect the phone
-
-1. In Health Inbox, open **People** and click the number in the **Phones**
-   column of the person the phone belongs to.
-2. Give the phone a name and press **Connect**. Untick "Also send what was
-   measured before now" if only new measurements should go to the phone.
-3. A code appears. Run the **Health Inbox** shortcut on the phone. It has no
-   code yet, so it opens the camera. Point it at the code. The shortcut
-   keeps the address and the phone's key, and fetches for the first time.
-
-From then on the shortcut reads what it kept. Nothing is saved in a file,
-and the camera does not open again.
-
-If you are looking at Health Inbox on the phone itself, tap **Connect this
-phone** instead of scanning. Scanning the code with the phone's Camera app
-also works: it opens a page with the same button.
-
-The code is valid for 15 minutes, and the page says how long is left. The
-app keeps only a fingerprint of the key, so a code that has run out cannot
-be shown again: disconnect the phone and connect it once more.
-
-The address in the code is the one your browser uses to reach Home
-Assistant, so open the page from the home network, not from outside. If the
-page is opened from outside, the internal address set in Home Assistant is
-used. The page shows the address, and **Change the address** lets you save
-another, for example the https address of a reverse proxy. A saved address
-is used for every phone connected later.
-
-On the first run iOS asks whether the shortcut may use the camera, connect
-to the address, and write each kind of data to Health. Choose **Always
-Allow**, or the automation will stop to ask.
-
-iOS keeps what a shortcut stores together with the shortcut, and syncs it to
-the person's other Apple devices. It can be seen and removed in the
-shortcut's editor.
-
-### 3. Let it run by itself
-
-In the Shortcuts app, open **Automation** and add a personal automation,
-for example **Wi-Fi**: when the phone joins your home network. Set it to
-**Run Immediately** and let it run the **Health Inbox** shortcut. A time of
-day works as well.
-
-### Using https through a reverse proxy
-
-The app's port speaks plain HTTP, and the app cannot make a certificate
-that phones trust. If you already run a reverse proxy with such a
-certificate, for example on a Synology NAS with a Let's Encrypt
-certificate, let it forward to the app and give the phones its address:
-
-1. In the proxy, add an entry that listens on https and forwards to
-   `http://<address of the Home Assistant machine>:8098`. The simplest is
-   to reuse the name you already have a certificate for and pick another
-   port, for example `https://ha.example.com:8098`. A name of its own, such
-   as `https://health.example.com`, works too if the certificate covers it.
-   On a Synology NAS with DSM 7 this is under **Control Panel → Login
-   Portal → Advanced → Reverse Proxy**.
-2. In Health Inbox, connect a phone. On the page with the code, open
-   **Change the address**, enter the https address and press **Save**. The
-   code changes at once, and the address is remembered for the next phones.
-3. A phone that was connected before keeps the address it scanned.
-   Disconnect it and connect it again to move it to https.
-
-What to know:
-
-- The proxy must pass on the host name the phone asked for. That is the
-  usual behaviour, and what a Synology does.
-- Only the stretch between the phone and the proxy is encrypted. From the
-  proxy to the app the connection stays plain HTTP, inside your network.
-- If the proxy can be reached from the internet, so can this entry. Limit
-  it to your home network in the proxy, on a Synology with an access
-  control profile. Otherwise the key in the address is the only protection.
-
-### Managing phones
-
-The **Phones** page of a person lists each connected phone, when it last
-fetched, and how many measurements it has stored. **Disconnect** makes a
-phone's key useless at once. What the phone already stored stays there.
-
-A measurement's page shows which phones it was sent to.
-
-To turn phone sync off altogether, clear port 8098 under the app's
-**Configuration → Network** in Home Assistant.
-
 ### If it does not work
 
+- **"Add the shortcut" shows an error.** The shortcut needs iOS 27. On an
+  older iPhone, make it by hand as described above.
 - **The shortcut does not open the camera.** It already holds a code.
   Disconnect the phone in Health Inbox and run the shortcut once: it drops
   the old code, and the next run asks for a new one. You can also remove
@@ -362,9 +386,9 @@ To turn phone sync off altogether, clear port 8098 under the app's
 - **Check the app's side without a phone.** The repository's README
   describes a small script that does what the shortcut does.
 
-The shortcut recipe was written from the Shortcuts app's documented
-actions. It could not be run where the app was developed, and the Storage
-actions are new in iOS 27, so expect to adjust a detail on first use.
+The ready-made shortcut was made on an iPhone and its steps are tested
+against the app, but not what Apple Health does with them. Check the first
+weight and blood pressure it stores in the Health app.
 
 ## Backups
 

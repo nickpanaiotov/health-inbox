@@ -5,9 +5,10 @@
 - Phone sync. A person's weight, blood pressure and pulse can be copied
   into Apple Health on their iPhone, with a shortcut in Apple's Shortcuts
   app and no app to install. The documentation has the steps.
-- A phone is connected on its person's new **Phones** page. The shortcut
-  opens the camera when it has no code yet, reads the code on that page, and
-  keeps it in its own storage, which needs iOS 27. The code carries the
+- A phone is connected on its person's new **Phones** page: scan the code
+  there with the Camera, add the ready-made shortcut from the page that
+  opens, and tap **Connect this phone**. The shortcut keeps the code in its
+  own storage, which needs iOS 27. The code carries the
   address your browser uses to reach Home Assistant and the phone's own key,
   so there is no key to copy and no file on the phone. Each phone has its
   own key, which can be revoked there.

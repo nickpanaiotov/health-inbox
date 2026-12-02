@@ -47,6 +47,10 @@ MAX_SAMPLES = 200
 
 # The shortcut on the phone. Its name is part of the link that runs it.
 SHORTCUT_NAME = "Health Inbox"
+# Where a phone gets the shortcut: Apple's page for it, which offers to add
+# it. The repository's `shortcut` folder holds a readable copy of what the
+# link serves, and the tests run that copy against this module.
+SHORTCUT_LINK = "https://www.icloud.com/shortcuts/711b74182f994f498b1de7a5c6f26e56"
 
 _TO_KG = {"kg": 1.0, "g": 0.001, "lb": 0.45359237, "lbs": 0.45359237, "st": 6.35029318}
 _HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:]+\](:\d{1,5})?$")
@@ -181,6 +185,7 @@ class SyncApp:
                         phone=link["name"],
                         person=link["person_name"],
                         shortcut=SHORTCUT_NAME,
+                        get=SHORTCUT_LINK,
                         connect=connect_link(address),
                     )
                     return 200, Page(page)
