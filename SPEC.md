@@ -345,7 +345,7 @@ The shortcut is handed out ready made. The owner had it generated on iOS 27 by d
 
 `shortcut/Health Inbox.unsigned.shortcut` is a readable copy of what the link serves, the 29 actions as a property list, read from iCloud's record of the shared shortcut. It differs from the hand recipe in form, not in effect: it keeps the address in a variable, and reads keys of the JSON answer directly where the recipe uses "Get Dictionary Value". The file holds no address and no key. `shortcut/README.md` says how to replace it, and how to sign a copy on a Mac should the link ever be gone.
 
-**Verify** on a real iPhone; it could not be built or run where the app was developed. The owner has since run it on iOS 27 against the real app, through an https address on a reverse proxy: the link adds the shortcut, "Connect this phone" runs it, and weights, heart rates and the diastolic value arrived right. The systolic value arrived as 1: the generated shortcut gave it the unit `Pa`. The owner set it to mmHg and shared the shortcut again; 0.5.2 hands out that one, and the test requires mmHg for both values. With that shortcut the owner confirmed that the values in Apple Health are correct. Still to confirm: that a personal automation runs it unattended.
+**Verify** on a real iPhone; it could not be built or run where the app was developed. The owner has since run it on iOS 27 against the real app, through an https address on a reverse proxy: the link adds the shortcut, "Connect this phone" runs it, and weights, heart rates and the diastolic value arrived right. The systolic value arrived as 1: the generated shortcut gave it the unit `Pa`. The owner set it to mmHg and shared the shortcut again; 0.5.2 hands out that one, and the test requires mmHg for both values. With that shortcut the owner confirmed that the values in Apple Health are correct, and that a personal automation runs it without asking for anything after the first use.
 
 **Android.** Not covered. Health Connect accepts data only from an installed app, and Google's Instant Apps, the counterpart of App Clips, were discontinued at the end of 2025.
 
@@ -397,21 +397,21 @@ The seven steps of the first draft were implemented in version 0.1.0. Steps 8 to
 11. **Statistics purged too:** "Purge HA history" also clears HA's long-term statistics (0.4.1).
 12. **Phone sync for Apple Health:** a sync port, phone links paired by a QR code, and a shortcut recipe (0.5.0); a Phones tab (0.5.1); the shortcut with the right blood pressure unit (0.5.2).
 
-Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Still open on the real system:
-
-- "Purge HA history" removing the long-term statistics from the real recorder. The command was taken from HA's source and tested against the fake only.
-- A personal automation running the shortcut unattended (see [Phone sync](#phone-sync)).
+Milestone 1 is done when a real cuff measurement appears in the table within a few seconds of its arrival in HA, can be assigned to a person, and the table filters by that person. **It is done:** the owner reported from the real system (version 0.4.0) that everything works, with one doubt, the purge, because old values were still visible as long-term statistics. Version 0.4.1 clears those too. Nothing in this build is left unconfirmed on the real system.
 
 Confirmed by the owner on version 0.5.2:
 
 - With the entities excluded from the recorder and HA restarted, new readings of the cuff and of the scale arrive in the app. hass-omron (checked at 4.9.0) does not use the recorder at all; it keeps its last values in HA's restore-state store. A pause the owner first put down to the exclusion was a stuck Bluetooth proxy: while the proxy does not answer, HA hears neither device and the app receives nothing, with no error on either side.
 - Phone sync end to end: HA publishes port 8098, a reverse proxy with a certificate in front of it serves an https address, the phone adds the shortcut from its link and connects, and weights, blood pressures and heart rates arrive in Apple Health with the right values.
+- A personal automation runs the shortcut without asking for anything after the first use.
+- "Purge HA history" removes the long-term statistics from the real recorder as well as the state history.
 
 ## Later (not part of this build)
 
 Recorded here so the data model is not designed against them:
 
 - A native phone app. Apple Health is served by a shortcut since 0.5.0 (see [Phone sync](#phone-sync)), which cannot change or delete what it stored. A native app with HealthKit could use the measurement ID as the sync identifier so reassignments and deletions propagate, and could sync in the background. Android Health Connect, and Samsung Health through it, need an installed app in any case.
+- Starting a phone's sync when a measurement is assigned to its person, where it now waits for the phone's automation. The owner wants to think about this later. Two leads found along the way, neither tried: Home Assistant's Companion app can show a notification that runs a named shortcut when tapped, and iOS 27 has a personal automation that runs when a notification arrives from a chosen app.
 - Assignment from a push notification ("who measured?") instead of the web UI.
 - Suggesting a person for scale readings based on recent weights.
 - Deciding whether measurements are deleted from the app once synced to the phones.
