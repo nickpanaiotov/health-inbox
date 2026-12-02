@@ -185,33 +185,52 @@ What to know before you start:
 
 ### 1. Make the shortcut, once
 
+The shortcut needs iOS 27 or later, because it keeps the phone's code in the
+shortcut's own Storage, which is new in iOS 27.
+
 In the Shortcuts app, create a shortcut and name it exactly **Health
 Inbox**. Add these actions in this order. The names are the ones the
 Shortcuts app uses in English; a few may be worded slightly differently on
 your iOS version.
 
+First, the code. The shortcut keeps it under the name `address`, and opens
+the camera when it has none:
+
 1. **If**: `Shortcut Input` `has any value`.
-2. Inside the If: **Save File**. File: `Shortcut Input`. Turn off "Ask Where
-   to Save". Folder: Shortcuts. Subpath: `health-inbox.txt`. Turn on
-   "Overwrite If File Exists".
+2. Inside the If: **Store Content**. Content: `Shortcut Input`. Name:
+   `address`.
 3. **End If** (it is added with the If; leave "Otherwise" empty or delete it).
-4. **Get File from Folder**: folder Shortcuts, path `health-inbox.txt`.
-5. **Get Contents of URL**: URL is the `File` from step 4.
-6. **Get Dictionary Value**: get `Value` for `weight` in `Contents of URL`.
-7. **Repeat with Each** item in that `Dictionary Value`. Inside it:
-   - **Log Health Sample**: Type `Weight`. Value: `Repeat Item`, and choose
-     its key `value`; unit kg. Date: `Repeat Item`, key `date`.
-   - **Get Contents of URL**: URL is `Repeat Item`, key `ack`.
-8. **Get Dictionary Value**: `Value` for `blood_pressure` in the `Contents of
-   URL` of step 5.
-9. **Repeat with Each** item in it. Inside:
-   - **Log Health Sample**: Type `Blood Pressure`. Systolic: `Repeat Item`,
-     key `systolic`. Diastolic: `Repeat Item`, key `diastolic`. Date:
-     `Repeat Item`, key `date`.
-   - **Get Contents of URL**: `Repeat Item`, key `ack`.
-10. **Get Dictionary Value**: `Value` for `heart_rate` in the `Contents of
-    URL` of step 5.
-11. **Repeat with Each** item in it. Inside:
+4. **Get Stored Content**: name `address`.
+5. **If**: `Stored Content` `does not have any value`.
+6. Inside the If: **Scan QR or Barcode**, then **Store Content**. Content:
+   the `QR/Barcode` that was scanned. Name: `address`.
+7. **End If**.
+8. **Get Stored Content**: name `address`.
+
+Then the fetch:
+
+9. **Get Contents of URL**: URL is the `Stored Content` from step 8.
+10. **Get Dictionary Value**: get `Value` for `error` in `Contents of URL`.
+11. **If**: that `Dictionary Value` `is` `not found`. Inside the If:
+    **Delete Stored Content** with the name `address`, then **Stop This
+    Shortcut**. **End If**. This makes a phone that was disconnected in
+    Health Inbox ask for a new code on its next run.
+12. **Get Dictionary Value**: get `Value` for `weight` in the `Contents of
+    URL` of step 9.
+13. **Repeat with Each** item in that `Dictionary Value`. Inside it:
+    - **Log Health Sample**: Type `Weight`. Value: `Repeat Item`, and choose
+      its key `value`; unit kg. Date: `Repeat Item`, key `date`.
+    - **Get Contents of URL**: URL is `Repeat Item`, key `ack`.
+14. **Get Dictionary Value**: `Value` for `blood_pressure` in the `Contents
+    of URL` of step 9.
+15. **Repeat with Each** item in it. Inside:
+    - **Log Health Sample**: Type `Blood Pressure`. Systolic: `Repeat Item`,
+      key `systolic`. Diastolic: `Repeat Item`, key `diastolic`. Date:
+      `Repeat Item`, key `date`.
+    - **Get Contents of URL**: `Repeat Item`, key `ack`.
+16. **Get Dictionary Value**: `Value` for `heart_rate` in the `Contents of
+    URL` of step 9.
+17. **Repeat with Each** item in it. Inside:
     - **Log Health Sample**: Type `Heart Rate`. Value: `Repeat Item`, key
       `value`. Date: `Repeat Item`, key `date`.
     - **Get Contents of URL**: `Repeat Item`, key `ack`.
@@ -223,8 +242,14 @@ The second "Get Contents of URL" in each loop tells the app that the phone
 has stored that sample, so it is not sent again. If a run is cut off, the
 next one continues where it stopped.
 
-The shortcut holds no address and no key, so you can share it with the rest
-of the household (Share, then Copy iCloud Link or AirDrop).
+The shortcut as you built it holds no address and no key, so it is the same
+for everyone in the household. Share it (Share, then Copy iCloud Link or
+AirDrop) before you run it for the first time, so that your own phone's code
+cannot travel with it.
+
+On iOS 26 and earlier there is no Storage. There, use **Save File** and
+**Get File from Folder** with a file in the Shortcuts folder in place of
+"Store Content" and "Get Stored Content".
 
 ### 2. Connect the phone
 
@@ -232,12 +257,16 @@ of the household (Share, then Copy iCloud Link or AirDrop).
    column of the person the phone belongs to.
 2. Give the phone a name and press **Connect**. Untick "Also send what was
    measured before now" if only new measurements should go to the phone.
-3. A code appears. Open the Camera on the phone, point it at the code, and
-   tap the banner. The shortcut runs, keeps the address and the phone's key,
-   and fetches for the first time.
+3. A code appears. Run the **Health Inbox** shortcut on the phone. It has no
+   code yet, so it opens the camera. Point it at the code. The shortcut
+   keeps the address and the phone's key, and fetches for the first time.
+
+From then on the shortcut reads what it kept. Nothing is saved in a file,
+and the camera does not open again.
 
 If you are looking at Health Inbox on the phone itself, tap **Connect this
-phone** instead of scanning.
+phone** instead of scanning. Scanning the code with the phone's Camera app
+also works: it opens a page with the same button.
 
 The code is valid for 15 minutes, and the page says how long is left. The
 app keeps only a fingerprint of the key, so a code that has run out cannot
@@ -249,9 +278,13 @@ page is opened from outside, the internal address set in Home Assistant is
 used. The page shows the address, and **Change the address** lets you set
 another if the phone cannot reach it.
 
-On the first run iOS asks whether the shortcut may save a file, connect to
-the address, and write each kind of data to Health. Choose **Always Allow**,
-or the automation will stop to ask.
+On the first run iOS asks whether the shortcut may use the camera, connect
+to the address, and write each kind of data to Health. Choose **Always
+Allow**, or the automation will stop to ask.
+
+iOS keeps what a shortcut stores together with the shortcut, and syncs it to
+the person's other Apple devices. It can be seen and removed in the
+shortcut's editor.
 
 ### 3. Let it run by itself
 
@@ -273,8 +306,12 @@ To turn phone sync off altogether, clear port 8098 under the app's
 
 ### If it does not work
 
-- **The Camera does not offer to open the code.** Check that the shortcut
-  exists and is named exactly "Health Inbox".
+- **The shortcut does not open the camera.** It already holds a code.
+  Disconnect the phone in Health Inbox and run the shortcut once: it drops
+  the old code, and the next run asks for a new one. You can also remove
+  `address` in the Storage view of the shortcut's editor.
+- **"Connect this phone" does nothing.** Check that the shortcut exists and
+  is named exactly "Health Inbox".
 - **The shortcut cannot connect.** The phone must be on the home network and
   able to reach the address on the pairing page. Try the IP address of the
   Home Assistant machine in place of its name.
@@ -284,8 +321,8 @@ To turn phone sync off altogether, clear port 8098 under the app's
   describes a small script that does what the shortcut does.
 
 The shortcut recipe was written from the Shortcuts app's documented
-actions. It could not be run where the app was developed, so expect to
-adjust a detail on first use.
+actions. It could not be run where the app was developed, and the Storage
+actions are new in iOS 27, so expect to adjust a detail on first use.
 
 ## Backups
 

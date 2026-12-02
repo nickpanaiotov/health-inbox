@@ -5,10 +5,10 @@ them, where the shortcut would log them to Apple Health), and acknowledges
 each one. Used by the tests, and from the command line to try a phone link
 without a phone:
 
-    python3 -m tests.fake_phone 'shortcuts://run-shortcut?name=…&text=…'
+    python3 -m tests.fake_phone 'http://…/s/<key>'
 
-The argument is the pairing link, copied from the "Connect this phone" button
-of the pairing page, or the address inside it (http://…/s/<key>).
+The argument is the address the pairing code holds, or the link of the
+"Connect this phone" button of the pairing page, which carries the same.
 """
 
 from __future__ import annotations

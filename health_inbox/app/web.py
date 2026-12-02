@@ -32,6 +32,7 @@ from .config import Config
 from .ha import HaError, clear_statistics, rest_post
 from .ingest import Status
 from .render import Safe, esc, join, options, render
+from .sync import SHORTCUT_NAME, connect_link
 
 _LOG = logging.getLogger(__name__)
 
@@ -40,8 +41,6 @@ PAGE_SIZE = 200
 REFRESH_WAIT_SECONDS = 3.0
 # How long the pairing code of a new phone link can be shown.
 PAIRING_SECONDS = 15 * 60
-# The name the shortcut must have on the phone: the pairing link runs it by name.
-SHORTCUT_NAME = "Health Inbox"
 _HOSTNAME = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
 # Names that only resolve on a home network.
 _LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".fritz.box")
@@ -612,16 +611,15 @@ class WebApp:
         host, port, source, seen = self._sync_address(request)
         sync_url = f"http://{host}:{port}/s/{entry[1]}"
         minutes = max(1, math.ceil((entry[2] - time.monotonic()) / 60))
-        # Opening this link on an iPhone runs the shortcut with the address
-        # as its input, and the shortcut keeps it.
-        deep_link = (
-            f"shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(sync_url, safe='')}"
-        )
+        # The code holds the address itself: the shortcut scans it and keeps
+        # it. The button is for a phone that shows this page and so cannot
+        # scan it; it runs the shortcut with the address as its input.
+        deep_link = connect_link(sync_url)
         content = render(
             "pair.html",
             phone=link["name"],
             person_name=link["person_name"],
-            code=Safe(qr.svg(deep_link, title="Pairing code")),
+            code=Safe(qr.svg(sync_url, title="Pairing code")),
             deep_link=deep_link,
             address=f"http://{host}:{port}",
             address_source=_ADDRESS_SOURCES[source],

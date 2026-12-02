@@ -13,7 +13,7 @@ from app import config as config_module
 from app import db, sync
 from app.db import MetricValue
 from app.ingest import Status
-from app.sync import SyncApp, make_sync_server
+from app.sync import Page, SyncApp, connect_link, make_sync_server
 from app.web import WebApp, make_server
 from tests.fake_phone import FakePhone, fetch
 
@@ -254,6 +254,56 @@ class SyncServerTests(SyncTestCase):
             fetch(f"{ui_base}/s/{self.token}")
         self.assertEqual(caught.exception.code, 404)
         caught.exception.close()
+
+    def test_a_browser_that_opens_the_code_gets_a_page_for_the_shortcut(self):
+        # Scanning the pairing code with the Camera opens it in a browser.
+        status, page = self.app.handle("GET", f"/s/{self.token}", HOST, browser=True)
+        self.assertEqual(status, 200)
+        self.assertIsInstance(page, Page)
+        link = connect_link(f"http://{HOST}/s/{self.token}")
+        self.assertEqual(
+            link, "shortcuts://run-shortcut?name=Health%20Inbox&input=text&text=http%3A%2F%2Fha.test%3A8098%2Fs%2F" + self.token
+        )
+        self.assertIn(f'href="{link.replace("&", "&amp;")}"', page)
+        self.assertIn("<strong>Ana&#x27;s iPhone</strong>", page)
+        self.assertNotIn("72.4", page)  # no measurement is shown
+        # Looking at the page is not a fetch.
+        self.assertIsNone(db.get_link(self.conn, self.link)["last_seen_at"])
+        self.assertEqual(len(self.listing()["weight"]), 1)
+        # A browser learns no more than the shortcut about anything else.
+        self.assertEqual(self.app.handle("GET", "/s/nope", HOST, browser=True), (404, {"error": "not found"}))
+        self.assertEqual(self.app.handle("GET", "/", HOST, browser=True), (404, {"error": "not found"}))
+        self.assertEqual(self.ack(self.weight, "weight"), (200, {"ok": True}))
+
+    def test_only_a_browser_is_given_the_page(self):
+        import http.client
+        from urllib.parse import urlsplit
+
+        base = self.serve(make_sync_server, self.app)
+        safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 Version/27.0 Mobile Safari/604.1"
+        cases = (
+            ({"Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "User-Agent": safari}, "text/html"),
+            # What the shortcut sends, and anything short of a browser.
+            ({"Accept": "*/*", "User-Agent": "Shortcuts/3607 CFNetwork/3860 Darwin/27.0"}, "application/json"),
+            ({"Accept": "text/html", "User-Agent": "BackgroundShortcutRunner/3607 CFNetwork/3860"}, "application/json"),
+            ({"Accept": "*/*", "User-Agent": safari}, "application/json"),
+            ({}, "application/json"),
+        )
+        for headers, expected in cases:
+            with self.subTest(headers=headers):
+                connection = http.client.HTTPConnection(urlsplit(base).netloc, timeout=5)
+                connection.request("GET", f"/s/{self.token}", headers=headers)
+                response = connection.getresponse()
+                body = response.read().decode("utf-8")
+                connection.close()
+                self.assertEqual(response.status, 200)
+                self.assertIn(expected, response.headers["Content-Type"])
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                if expected == "text/html":
+                    self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
+                    self.assertIn("Connect this phone", body)
+                else:
+                    self.assertEqual(json.loads(body)["phone"], "Ana's iPhone")
 
     def test_the_token_is_never_logged(self):
         base = self.serve(make_sync_server, self.app)

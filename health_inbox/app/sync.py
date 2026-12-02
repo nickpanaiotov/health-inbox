@@ -11,6 +11,11 @@ Apple's Shortcuts app, then acknowledges each one.
 The token in the path is the only credential: it names one phone of one
 person, grants nothing but these two calls, and can be revoked in the UI.
 Nothing else is served on this port.
+
+The first address is also what the pairing code holds, for the shortcut to
+scan and keep. A person who opens it in a browser instead, by scanning the
+code with the Camera, gets a page with a button that hands the address to
+the shortcut.
 """
 
 from __future__ import annotations
@@ -20,10 +25,12 @@ import logging
 import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote
 
 from . import db, present
 from .config import Config
 from .ingest import Status
+from .render import render
 from .sources import parse_timestamp
 
 _LOG = logging.getLogger(__name__)
@@ -34,8 +41,21 @@ SAMPLES = ("weight", "blood_pressure", "heart_rate")
 # Samples per answer. A phone that is far behind catches up over several runs.
 MAX_SAMPLES = 200
 
+# The shortcut on the phone. Its name is part of the link that runs it.
+SHORTCUT_NAME = "Health Inbox"
+
 _TO_KG = {"kg": 1.0, "g": 0.001, "lb": 0.45359237, "lbs": 0.45359237, "st": 6.35029318}
 _HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:]+\](:\d{1,5})?$")
+
+
+class Page(str):
+    """An answer for a person's browser rather than for the shortcut."""
+
+
+def connect_link(sync_url: str) -> str:
+    """A link that runs the shortcut on an iPhone with the phone's address
+    as its input, for the shortcut to keep."""
+    return f"shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(sync_url, safe='')}"
 
 
 def _plain(number: float) -> int | float:
@@ -96,7 +116,7 @@ class SyncApp:
         self.config = config
         self.status = status
 
-    def handle(self, method: str, path: str, host: str) -> tuple[int, dict]:
+    def handle(self, method: str, path: str, host: str, browser: bool = False) -> tuple[int, dict | Page]:
         parts = path.split("?", 1)[0].strip("/").split("/")
         if len(parts) < 2 or parts[0] != "s" or method not in ("GET", "POST"):
             return 404, {"error": "not found"}
@@ -109,7 +129,19 @@ class SyncApp:
             if len(parts) == 2 and method == "GET":
                 if not _HOST.match(host or ""):
                     return 400, {"error": "bad host"}
-                return 200, self._listing(conn, link, f"http://{host}/s/{parts[1]}")
+                address = f"http://{host}/s/{parts[1]}"
+                if browser:
+                    # The pairing code was opened with the Camera. Nothing is
+                    # fetched or recorded: offer to hand it to the shortcut.
+                    page = render(
+                        "sync_landing.html",
+                        phone=link["name"],
+                        person=link["person_name"],
+                        shortcut=SHORTCUT_NAME,
+                        connect=connect_link(address),
+                    )
+                    return 200, Page(page)
+                return 200, self._listing(conn, link, address)
             if len(parts) == 5 and parts[2] == "ack" and parts[3].isdigit() and parts[4] in SAMPLES:
                 if db.mark_delivered(conn, link, int(parts[3]), parts[4]):
                     db.touch_link(conn, link["id"])
@@ -147,14 +179,27 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if length:
             self.rfile.read(length)  # nothing in a body is used
+        # A browser asks for a page and names itself as one. The shortcut
+        # does neither, and must never be given the page by mistake.
+        browser = "text/html" in (self.headers.get("Accept") or "") and (
+            self.headers.get("User-Agent") or ""
+        ).startswith("Mozilla/")
         try:
-            status, answer = self.app.handle(method, self.path, self.headers.get("Host") or "")
+            status, answer = self.app.handle(method, self.path, self.headers.get("Host") or "", browser)
         except Exception:  # noqa: BLE001
             _LOG.exception("Error while handling a sync request")
             status, answer = 500, {"error": "server error"}
-        body = json.dumps(answer, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if isinstance(answer, Page):
+            body = answer.encode("utf-8")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header(
+                "Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+            )
+            self.send_header("Referrer-Policy", "no-referrer")
+        else:
+            body = json.dumps(answer, ensure_ascii=False).encode("utf-8")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")

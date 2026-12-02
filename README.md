@@ -52,8 +52,8 @@ in [`DOCS.md`](health_inbox/DOCS.md).
 - **Phone sync without an app.** Apple Health can only be written from the
   phone, and App Clips, widgets and web pages cannot do it. A shortcut can.
   The app offers each person's measurements on a second port, to a phone
-  that holds a key. The phone gets the address and the key by scanning a QR
-  code, so there is no key to copy; `app/qr.py` generates that code, since
+  that holds a key. The shortcut scans a QR code for the address and the
+  key and keeps them itself, so there is no key to copy; `app/qr.py` generates that code, since
   the standard library has no QR encoder either.
 - **Stores what the device measured.** Pulse pressure, mean arterial
   pressure and the blood pressure category are computed when a page is
@@ -290,7 +290,8 @@ Still to do on the real system:
 
 - **The shortcut on a real iPhone.** The recipe in `DOCS.md` was written
   from the Shortcuts app's documented actions and has not been run. To
-  confirm: the Camera opens the pairing code, "Log Health Sample" takes the
+  confirm: the Storage actions of iOS 27 work as the recipe says, the
+  shortcut's scan reads the pairing code, "Log Health Sample" takes the
   weight, blood pressure and heart rate with the date as given, and the
   automation runs unattended.
 - **The sync port on a real Supervisor.** Port 8098 is declared in the

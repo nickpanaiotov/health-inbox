@@ -672,11 +672,12 @@ class PhonesPageTests(WebTestCase):
         self.assertIn("http%3A%2F%2F192.168.1.20%3A8098%2Fs%2F" + token, html)
         self.assertIn('target="_top"', html)
         self.assertIn("This code is valid for another 15 minutes.", html)
-        # The page shows what the QR code encodes: both are built from one string.
+        # The code holds the plain address, for the shortcut's own scanner
+        # to read. The button hands the shortcut the same address.
         from app import qr
 
-        link = re.search(r'href="(shortcuts://[^"]+)"', html).group(1).replace("&amp;", "&")
-        self.assertIn(qr.svg(link, title="Pairing code"), html)
+        self.assertIn(qr.svg(f"http://192.168.1.20:8098/s/{token}", title="Pairing code"), html)
+        self.assertIn("Run the shortcut on the phone. It has no code yet, so it opens the camera.", html)
 
     def test_the_page_says_how_long_the_code_stays_valid(self):
         _, location = self.connect()
