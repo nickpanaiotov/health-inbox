@@ -64,6 +64,7 @@ in [`DOCS.md`](health_inbox/DOCS.md).
 ```
 repository.yaml
 assets/               icon.svg and logo.svg, the sources of the two PNGs below
+shortcut/             the iPhone shortcut as a file, and how to sign it on a Mac
 health_inbox/
   config.yaml        app manifest: ingress, homeassistant_api, options schema
   icon.png, logo.png shown in the app store and on the app page

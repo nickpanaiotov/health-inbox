@@ -57,6 +57,7 @@ SPEC.md                # this file
 Makefile               # test, fake-ha, run, run-real, image, run-image
 .env.example           # HA_URL and HA_TOKEN for running against the real HA
 assets/                # icon.svg and logo.svg, the sources of the two PNGs below
+shortcut/              # the iPhone shortcut as a file: build.py, its output, and how to sign it
 health_inbox/
   config.yaml          # app manifest: ingress, homeassistant_api, options schema
   Dockerfile
@@ -87,6 +88,8 @@ health_inbox/
     fixtures/          # registry, states, scenarios, state-change sequences
     test_*.py
 ```
+
+`shortcut/` is outside `health_inbox/` because it is no part of the container: it is for the phone.
 
 ## Stack
 
@@ -333,7 +336,11 @@ A folded "Change the address" form saves an address of the owner's choosing in t
 
 **What a shortcut cannot do.** It can add samples but not change or delete them, and it cannot attach an identifier to them. So reassigning or deleting a measurement that a phone already stored cannot be propagated. The app says so when that happens and names the phone, and the measurement's page shows where it was sent.
 
-**The shortcut.** Its step-by-step recipe is in `health_inbox/DOCS.md`: keep the input if there is one, read the kept address, scan and keep it if there is none, fetch, drop the address and stop if the answer is the 404 of an unknown key, then for each of the three lists log a Health sample per entry and call its `ack`. Dropping the address on that 404 makes a disconnected phone ask for a new code on its next run. It needs iOS 27 for Storage; on older versions a file in the Shortcuts folder takes Storage's place. **Verify** on a real iPhone; it could not be built or run where the app was developed. To confirm: the Storage actions are named and behave as the recipe says ("Store Content", "Get Stored Content", "Delete Stored Content"), the scan action returns the code's text, "Get Contents of URL" is answered with JSON and not with the browser page, "Log Health Sample" accepts the three types and the date as given, a personal automation runs it unattended, and a shared copy arrives without a stored address.
+**The shortcut.** Its step-by-step recipe is in `health_inbox/DOCS.md`: keep the input if there is one, read the kept address, scan and keep it if there is none, fetch, drop the address and stop if the answer is the 404 of an unknown key, then for each of the three lists log a Health sample per entry and call its `ack`. Dropping the address on that 404 makes a disconnected phone ask for a new code on its next run. It needs iOS 27 for Storage; on older versions a file in the Shortcuts folder takes Storage's place. The owner confirmed the three Storage actions and their names on iOS 27 ("Store Content", "Get Stored Content", "Delete Stored Content", each with a "Global Value" switch, which stays off so that the value belongs to this shortcut alone).
+
+The same shortcut exists as a file, so that it need not be put together by hand: `shortcut/build.py` writes `shortcut/Health Inbox.unsigned.shortcut`, a property list of the 30 actions, with the standard library's `plistlib`. An iPhone accepts a shortcut file only when Apple's tools have signed it, which the owner does on a Mac with `shortcuts sign --mode anyone`; nothing in the app or its container can sign. The file holds no address and no key. Its format was taken from three places, and the script says which part comes from where: a sample shortcut the owner shared from iOS 27 (the Storage identifiers `is.workflow.actions.setstoredcontent`, `getstoredcontent` and `deletestoredcontent`, and the keys around the action list), the long-established form of exported shortcuts (If, Repeat with Each, Get Contents of URL, Get Dictionary Value, Scan QR or Barcode, and how one action refers to another's result), and, unconfirmed, the parameter keys of the Storage actions and of Log Health Sample. A wrong key leaves a field empty after import, to be filled in by hand. When the owner shares a corrected shortcut as an iCloud link, its unsigned form can be read from iCloud's record of it, and the script corrected from that.
+
+**Verify** on a real iPhone; it could not be built or run where the app was developed. To confirm: `shortcuts sign` accepts the built file, the Storage actions behave as the recipe says, the scan action returns the code's text, "Get Contents of URL" is answered with JSON and not with the browser page, "Log Health Sample" accepts the three types and the date as given, a personal automation runs it unattended, and a shared copy arrives without a stored address.
 
 **Android.** Not covered. Health Connect accepts data only from an installed app, and Google's Instant Apps, the counterpart of App Clips, were discontinued at the end of 2025.
 
@@ -361,6 +368,7 @@ Development happens on the owner's machine (Apple Silicon Mac). The code must no
 - **Phone sync** (`test_sync.py`): what a phone is offered and may acknowledge, isolation between people, links with and without history, unit handling, catching up in portions, revocation, the key never being stored or logged, and the same calls over HTTP made by the fake phone, including an interrupted run.
 - **WebSocket** (`test_ws.py`): the client against the module's own server, including large messages, fragments, pings and lost connections.
 - **End-to-end ingestion** (`test_ingest.py`) against the fake HA: catch-up, a live cuff reading, reconnect without duplicates, a deleted measurement staying deleted, the scale with and without impedance, a restored scale value after an HA restart, a thermometer staying uncollected, a rejected token, sensors set by hand, a registry change, the published device list with each device's sensors, and a device watched and unwatched while running.
+- **Shortcut file** (`test_shortcut.py`): the file in the repository is what the script builds, the steps follow the recipe, every If and Repeat is closed in order, a step only uses the result of an earlier one, and the file holds no address.
 - **Web UI** (`test_web.py`): every page and action through the request handler, the Devices page with supported, unsupported and filtered devices, the Sensors page and its saving rules, the Phones and pairing pages, relative links only, HTML escaping, the CSV and database exports, and the purge against the fake HA, covering both the history and the statistics.
 
 The fake HA (`tests/fake_ha.py`) is written with the standard library and `app/ws.py`. It serves authentication, `subscribe_events`, `get_states`, `get_config`, the registry lists, `ping`, reading and clearing recorder statistics, and `POST /api/services/…`, and writes states the way HA does: a repeated identical state fires no event.

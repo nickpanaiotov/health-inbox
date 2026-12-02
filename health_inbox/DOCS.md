@@ -190,6 +190,11 @@ What to know before you start:
 The shortcut needs iOS 27 or later, because it keeps the phone's code in the
 shortcut's own Storage, which is new in iOS 27.
 
+With a Mac you can skip the steps below: the app's repository has the
+shortcut as a file in its `shortcut` folder, with the two commands that
+sign it and add it. That file is new, so check it against these steps once
+it is added.
+
 In the Shortcuts app, create a shortcut and name it exactly **Health
 Inbox**. Add these actions in this order. The names are the ones the
 Shortcuts app uses in English; a few may be worded slightly differently on
@@ -200,7 +205,8 @@ the camera when it has none:
 
 1. **If**: `Shortcut Input` `has any value`.
 2. Inside the If: **Store Content**. Content: `Shortcut Input`. Name:
-   `address`.
+   `address`. Leave **Global Value** off, here and in the other Storage
+   actions, so that the value belongs to this shortcut alone.
 3. **End If** (it is added with the If; leave "Otherwise" empty or delete it).
 4. **Get Stored Content**: name `address`.
 5. **If**: `Stored Content` `does not have any value`.

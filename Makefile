@@ -6,12 +6,13 @@
 #   make run-real   run the app against the real Home Assistant from .env
 #   make image      build the container for this machine's architecture
 #   make run-image  run that container against the fake (UI on http://localhost:8099)
+#   make shortcut   write the iPhone shortcut file again (see shortcut/README.md)
 
 PYTHON ?= python3
 APP_DIR := health_inbox
 LOCAL := $(CURDIR)/.local
 
-.PHONY: test fake-ha run run-real image run-image
+.PHONY: test fake-ha run run-real image run-image shortcut
 
 test:
 	cd $(APP_DIR) && $(PYTHON) -m unittest
@@ -45,3 +46,6 @@ run-image: image
 	docker run --rm -p 127.0.0.1:8099:8099 --add-host host.docker.internal:host-gateway \
 		-e HA_URL=http://host.docker.internal:8123 -e HA_TOKEN=fake-token -e ALLOWED_CLIENTS= \
 		-v $(LOCAL)/image-data:/data health-inbox:dev
+
+shortcut:
+	$(PYTHON) shortcut/build.py
