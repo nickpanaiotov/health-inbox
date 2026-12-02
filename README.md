@@ -286,21 +286,18 @@ Confirmed on the real system:
 - **In use.** The owner reported on version 0.4.0 that everything works,
   with one doubt: after a purge, old values were still visible as Home
   Assistant's long-term statistics. Version 0.4.1 clears those too.
+- **Phone sync.** On version 0.5.2 the owner ran it end to end through an
+  https address on a reverse proxy: the phone adds the shortcut from its
+  link, the values in Apple Health are right, and a personal automation
+  runs the shortcut without asking after the first use.
+- **Purge and exclusion.** The purge removes the long-term statistics too,
+  and with the entities excluded from the recorder both devices keep
+  delivering.
 
-Still to do on the real system:
-
-- **The shortcut on a real iPhone.** The owner ran it against the real app
-  through an https address: weights, heart rates and diastolic values
-  arrived right, and the systolic value arrived as 1 because of a wrong
-  unit in the generated shortcut, corrected in 0.5.2. To confirm: the
-  corrected systolic value, that the Storage actions keep the code between
-  runs, and that the automation runs unattended.
-- **Purging statistics.** The purge now also clears long-term statistics,
-  with a command taken from Home Assistant's source and tested against the
-  fake only. Confirm that the old values are gone after running it.
-- **Real event order.** With `log_level: debug` the app logs each watched
-  state change (entity only, never the value), which shows the order and
-  timing of a real reading.
+Nothing is left to confirm on the real system. One aid remains for looking
+closer: with `log_level: debug` the app logs each watched state change
+(entity only, never the value), which shows the order and timing of a real
+reading.
 
 ## Icon and logo
 
