@@ -1,0 +1,14 @@
+<tr>
+  <td>$name</td>
+  <td class="nowrap">$created</td>
+  <td>$scope</td>
+  <td class="nowrap">$last_seen</td>
+  <td>$sent</td>
+  <td class="action">
+    <form class="inline" method="post" action="phones">
+      <input type="hidden" name="person" value="$person">
+      <input type="hidden" name="id" value="$id">
+      <button type="submit" name="action" value="delete" class="danger">Disconnect</button>
+    </form>
+  </td>
+</tr>

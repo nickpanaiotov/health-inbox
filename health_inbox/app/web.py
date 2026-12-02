@@ -13,7 +13,10 @@ import json
 import logging
 import mimetypes
 import os
+import re
+import secrets
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -22,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from . import db, present, sources
+from . import db, present, qr, sources
 from .config import Config
 from .ha import HaError, clear_statistics, rest_post
 from .ingest import Status
@@ -33,6 +36,11 @@ _LOG = logging.getLogger(__name__)
 PAGE_SIZE = 200
 # How long "Refresh list" waits for Home Assistant before giving up.
 REFRESH_WAIT_SECONDS = 3.0
+# How long the pairing code of a new phone link can be shown.
+PAIRING_SECONDS = 15 * 60
+# The name the shortcut must have on the phone: the pairing link runs it by name.
+SHORTCUT_NAME = "Health Inbox"
+_HOSTNAME = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
 MAX_FORM_BYTES = 1024 * 1024
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _NAV = (("./", "Measurements"), ("people", "People"), ("devices", "Devices"), ("settings", "Settings"))
@@ -117,6 +125,10 @@ class WebApp:
     def __init__(self, config: Config, status: Status) -> None:
         self.config = config
         self.status = status
+        # Tokens of phone links created a moment ago, by one-time key. A
+        # token is never stored; this is how the pairing page can show it.
+        self._pairings: dict[str, tuple[int, str, float]] = {}
+        self._pairings_lock = threading.Lock()
 
     # --- plumbing ---------------------------------------------------------
 
@@ -130,6 +142,9 @@ class WebApp:
             ("POST", "delete"): self._delete,
             ("GET", "people"): self._people,
             ("POST", "people"): self._people_action,
+            ("GET", "phones"): self._phones,
+            ("POST", "phones"): self._phones_action,
+            ("GET", "pair"): self._pair,
             ("GET", "devices"): self._devices,
             ("POST", "devices"): self._devices_action,
             ("GET", "device"): self._device,
@@ -339,6 +354,11 @@ class WebApp:
             device=measurement.device_name,
             ingested_at=present.local_time_seconds(measurement.ingested_at, tz),
             assigned_at=present.local_time_seconds(measurement.assigned_at, tz) if measurement.assigned_at else "—",
+            sent_to=", ".join(
+                f"{row['phone']} ({present.local_time(row['delivered_at'], tz)})"
+                for row in db.deliveries(conn, [measurement.id]).get(measurement.id, [])
+            )
+            or "—",
             id=measurement.id,
             person_options=self._assign_select(self._person_choices(conn, archived=False), measurement),
             value_rows=value_rows,
@@ -364,26 +384,49 @@ class WebApp:
             return self._redirect(target, err="Choose a person first.")
         if not ids:
             return self._redirect(target, err="Select at least one measurement first.")
+        # A phone cannot be told to take a measurement back. Say so when one
+        # that was already sent moves away from the person it was sent for.
+        moved = [m for m in (db.get_measurement(conn, i) for i in ids) if m and m.person_id not in (None, person_id)]
+        stranded = self._sent_note(conn, [m.id for m in moved])
         try:
             changed = db.assign(conn, ids, person_id)
         except db.DbError as err:
             return self._redirect(target, err=str(err))
         noun = "measurement" if changed == 1 else "measurements"
         if person_id is None:
-            return self._redirect(target, msg=f"Unassigned {changed} {noun}.")
+            return self._redirect(target, msg=f"Unassigned {changed} {noun}.{stranded}")
         name = db.get_person(conn, person_id)["name"]
-        return self._redirect(target, msg=f"Assigned {changed} {noun} to {name}.")
+        return self._redirect(target, msg=f"Assigned {changed} {noun} to {name}.{stranded}")
 
     def _delete(self, request: Request, conn) -> Response:
         target = "./?" + self._back(request.f("back"))
-        if db.delete_measurement(conn, _int(request.f("id")) or 0):
-            return self._redirect(target, msg="Measurement deleted.")
+        measurement_id = _int(request.f("id")) or 0
+        stranded = self._sent_note(conn, [measurement_id])
+        if db.delete_measurement(conn, measurement_id):
+            return self._redirect(target, msg=f"Measurement deleted.{stranded}")
         return self._redirect(target, err="That measurement no longer exists.")
+
+    @staticmethod
+    def _sent_note(conn, measurement_ids: list[int]) -> str:
+        """A sentence about measurements a phone already stored, or nothing."""
+        sent = db.deliveries(conn, measurement_ids)
+        if not sent:
+            return ""
+        phones = sorted({row["phone"] for rows in sent.values() for row in rows})
+        if len(measurement_ids) == 1:
+            subject = "It was"
+        else:
+            subject = f"{len(sent)} of them " + ("was" if len(sent) == 1 else "were")
+        return (
+            f" {subject} already sent to {', '.join(phones)}. A phone cannot take a measurement back: "
+            "remove it there by hand, in the Health app."
+        )
 
     # --- people -----------------------------------------------------------
 
     def _people(self, request: Request, conn) -> Response:
         people = db.list_people(conn)
+        phones = db.count_links(conn)
         rows = join(
             render(
                 "person_row.html",
@@ -395,6 +438,8 @@ class WebApp:
                 row_class="archived" if p["archived"] else "",
                 archive_action="unarchive" if p["archived"] else "archive",
                 archive_label="Restore" if p["archived"] else "Archive",
+                phones_q=urlencode({"person": p["id"]}),
+                phones=phones.get(p["id"], 0),
                 delete_button=Safe(
                     '<button type="submit" name="action" value="delete" class="danger">Delete</button>'
                     if p["measurements"] == 0
@@ -404,7 +449,7 @@ class WebApp:
             for p in people
         )
         if not people:
-            rows = Safe('<tr><td colspan="4" class="empty">No people yet. Add the first one above.</td></tr>')
+            rows = Safe('<tr><td colspan="5" class="empty">No people yet. Add the first one above.</td></tr>')
         return self._page("People", render("people.html", rows=rows), request, current="people")
 
     def _people_action(self, request: Request, conn) -> Response:
@@ -428,6 +473,130 @@ class WebApp:
         except db.DbError as err:
             return self._redirect("people", err=str(err))
         return self._redirect("people", msg=message)
+
+    # --- phones -----------------------------------------------------------
+
+    def _phones(self, request: Request, conn) -> Response:
+        person = db.get_person(conn, _int(request.q("person")) or 0)
+        if person is None:
+            raise _NotFound
+        tz = self._tz()
+        links = db.list_links(conn, person["id"])
+        rows = join(
+            render(
+                "phone_row.html",
+                id=link["id"],
+                person=person["id"],
+                name=link["name"],
+                created=present.local_time(link["created_at"], tz),
+                last_seen=present.local_time(link["last_seen_at"], tz) if link["last_seen_at"] else "Never",
+                sent=link["measurements_sent"],
+                scope="Everything" if not link["since"] else f"From {present.local_time(link['since'], tz)}",
+            )
+            for link in links
+        )
+        if not links:
+            rows = Safe('<tr><td colspan="6" class="empty">No phone is connected yet.</td></tr>')
+        off = Safe("")
+        if not self.config.sync_port:
+            off = Safe('<p class="flash error">Phone sync is turned off (SYNC_PORT is 0), so a connected phone cannot fetch anything.</p>')
+        content = render(
+            "phones.html",
+            person_name=person["name"],
+            person=person["id"],
+            rows=rows,
+            default_name=f"{person['name']}'s iPhone",
+            off=off,
+        )
+        return self._page(f"Phones of {person['name']}", content, request, current="")
+
+    def _phones_action(self, request: Request, conn) -> Response:
+        person_id = _int(request.f("person")) or 0
+        target = "phones?" + urlencode({"person": person_id})
+        action = request.f("action")
+        if action == "create":
+            try:
+                link_id, token = db.create_link(
+                    conn, person_id, request.f("name"), include_history=request.f("history") == "yes"
+                )
+            except db.DbError as err:
+                return self._redirect(target, err=str(err))
+            key = secrets.token_urlsafe(16)
+            with self._pairings_lock:
+                now = time.monotonic()
+                self._pairings = {k: v for k, v in self._pairings.items() if v[2] > now}
+                self._pairings[key] = (link_id, token, now + PAIRING_SECONDS)
+            return self._redirect("pair?" + urlencode({"link": link_id, "key": key}))
+        if action == "delete":
+            link = db.get_link(conn, _int(request.f("id")) or 0)
+            if link is None or not db.delete_link(conn, link["id"]):
+                return self._redirect(target, err="That phone is no longer connected.")
+            return self._redirect(
+                target,
+                msg=f"Disconnected {link['name']}. It can no longer fetch measurements. "
+                "What it already stored stays on the phone.",
+            )
+        return self._redirect(target, err="Unknown action.")
+
+    def _sync_address(self, request: Request) -> tuple[str, int]:
+        """The host and port a phone should use, with the best guess as default.
+
+        The guess is Home Assistant's own address on the home network, then
+        the address this page was opened through. Both can be overridden,
+        because only the user knows what a phone can reach.
+        """
+        guesses = [
+            urlsplit(self.status.snapshot().get("internal_url") or "").hostname,
+            urlsplit("//" + (request.headers.get("x-forwarded-host") or "")).hostname,
+            urlsplit("//" + (request.headers.get("host") or "")).hostname,
+            "homeassistant.local",
+        ]
+        host = request.q("host") if _HOSTNAME.match(request.q("host")) else ""
+        host = host or next(
+            guess
+            for guess in guesses
+            # An address on the Supervisor's internal network is how Home
+            # Assistant reaches the app, never how a phone does.
+            if guess and _HOSTNAME.match(guess) and not guess.startswith(("172.30.32.", "172.30.33."))
+        )
+        port = _int(request.q("port")) or 0
+        if not 1 <= port <= 65535:
+            port = self.config.sync_port or 8098
+        return host, port
+
+    def _pair(self, request: Request, conn) -> Response:
+        link = db.get_link(conn, _int(request.q("link")) or 0)
+        if link is None:
+            raise _NotFound
+        back = "phones?" + urlencode({"person": link["person_id"]})
+        with self._pairings_lock:
+            entry = self._pairings.get(request.q("key"))
+        if entry is None or entry[0] != link["id"] or entry[2] <= time.monotonic():
+            content = render("pair_expired.html", phone=link["name"], back=back)
+            return self._page("Connect a phone", content, request, current="")
+        host, port = self._sync_address(request)
+        sync_url = f"http://{host}:{port}/s/{entry[1]}"
+        # Opening this link on an iPhone runs the shortcut with the address
+        # as its input, and the shortcut keeps it. Nothing is typed or pasted.
+        deep_link = (
+            f"shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(sync_url, safe='')}"
+        )
+        content = render(
+            "pair.html",
+            phone=link["name"],
+            person_name=link["person_name"],
+            code=Safe(qr.svg(deep_link, title="Pairing code")),
+            deep_link=deep_link,
+            address=f"http://{host}:{port}",
+            host=host,
+            port=port,
+            link=link["id"],
+            key=request.q("key"),
+            back=back,
+            shortcut=SHORTCUT_NAME,
+            minutes=PAIRING_SECONDS // 60,
+        )
+        return self._page("Connect a phone", content, request, current="")
 
     # --- devices ----------------------------------------------------------
 

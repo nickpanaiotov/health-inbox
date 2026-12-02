@@ -1,0 +1,26 @@
+<p><a href="$back">← Phones of $person_name</a></p>
+<h1>Connect $phone</h1>
+
+<div class="pairing">
+  <div class="qr">$code</div>
+  <div>
+    <ol>
+      <li>Make sure the phone has the shortcut named <strong>$shortcut</strong>.</li>
+      <li>Open the Camera on the phone and point it at the code.</li>
+      <li>Tap the banner that appears, and allow the shortcut to run.</li>
+    </ol>
+    <p>Looking at this page on the phone itself? <a class="button-link" href="$deep_link" target="_top" rel="noopener">Connect this phone</a></p>
+    <p class="hint">Nothing is typed or pasted: the code carries the address and this phone's own key. It is shown only now, for $minutes minutes. If you lose it, disconnect the phone and connect it again.</p>
+  </div>
+</div>
+
+<h2>Address the phone will use</h2>
+<p><code>$address</code></p>
+<p class="hint">The phone must be able to open this address on your home network. If it cannot, change it here; the code above follows.</p>
+<form class="inline" method="get" action="pair">
+  <input type="hidden" name="link" value="$link">
+  <input type="hidden" name="key" value="$key">
+  <label>Host <input type="text" name="host" value="$host" autocomplete="off" spellcheck="false"></label>
+  <label>Port <input type="text" name="port" value="$port" inputmode="numeric" size="6" autocomplete="off"></label>
+  <button type="submit">Update the code</button>
+</form>
