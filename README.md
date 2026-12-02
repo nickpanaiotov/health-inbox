@@ -289,12 +289,10 @@ Confirmed on the real system:
 
 Still to do on the real system:
 
-- **The shortcut on a real iPhone.** The owner ran it against the real app
-  through an https address: weights, heart rates and diastolic values
-  arrived right, and the systolic value arrived as 1 because of a wrong
-  unit in the generated shortcut, corrected in 0.5.2. To confirm: the
-  corrected systolic value, that the Storage actions keep the code between
-  runs, and that the automation runs unattended.
+- **The automation.** The owner ran the shortcut against the real app
+  through an https address, and since the corrected shortcut of 0.5.2 the
+  values in Apple Health are right. To confirm: that a personal automation
+  runs it unattended.
 - **Purging statistics.** The purge now also clears long-term statistics,
   with a command taken from Home Assistant's source and tested against the
   fake only. Confirm that the old values are gone after running it.
